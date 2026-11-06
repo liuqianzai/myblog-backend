@@ -24,6 +24,7 @@ public class FileCleanupTask {
     private final BlogPageMapper blogPageMapper;
     private final BlogFriendLinkMapper blogFriendLinkMapper;
     private final BlogConfigMapper blogConfigMapper;
+    private final BlogUserMapper blogUserMapper;
 
     @Value("${blog.upload.dir:uploads}")
     private String uploadDir;
@@ -41,12 +42,14 @@ public class FileCleanupTask {
                            BlogArticleMapper blogArticleMapper,
                            BlogPageMapper blogPageMapper,
                            BlogFriendLinkMapper blogFriendLinkMapper,
-                           BlogConfigMapper blogConfigMapper) {
+                           BlogConfigMapper blogConfigMapper,
+                           BlogUserMapper blogUserMapper) {
         this.blogFileMapper = blogFileMapper;
         this.blogArticleMapper = blogArticleMapper;
         this.blogPageMapper = blogPageMapper;
         this.blogFriendLinkMapper = blogFriendLinkMapper;
         this.blogConfigMapper = blogConfigMapper;
+        this.blogUserMapper = blogUserMapper;
     }
 
     /**
@@ -122,12 +125,26 @@ public class FileCleanupTask {
                 }
             }
 
+            // 2.5 检查用户头像（避免误删管理员/用户头像）
+            if (!isReferenced) {
+                Long userCount = blogUserMapper.selectCount(new LambdaQueryWrapper<BlogUser>()
+                        .eq(BlogUser::getAvatar, url));
+                if (userCount > 0) {
+                    isReferenced = true;
+                }
+            }
+
             // 3. 如果没有任何地方引用，则进行删除
             if (!isReferenced) {
                 try {
                     // 从 URL 提取出路径部分，例如 /api/files/2026-07-13/xxx.png -> 2026-07-13/xxx.png
                     String relativePath = url.substring("/api/files/".length());
-                    Path filePath = Paths.get(uploadDir).toAbsolutePath().normalize().resolve(relativePath);
+                    Path uploadRoot = Paths.get(uploadDir).toAbsolutePath().normalize();
+                    Path filePath = uploadRoot.resolve(relativePath).normalize();
+                    if (!filePath.startsWith(uploadRoot)) {
+                        log.warn("检测到非法的文件路径穿越尝试，跳过删除: {}", url);
+                        continue;
+                    }
                     
                     // 物理删除文件
                     if (Files.exists(filePath)) {

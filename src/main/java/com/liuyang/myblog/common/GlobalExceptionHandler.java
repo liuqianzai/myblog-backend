@@ -1,11 +1,20 @@
 package com.liuyang.myblog.common;
 
+import jakarta.validation.ConstraintViolationException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
+import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 @Slf4j
 @RestControllerAdvice
@@ -40,9 +49,9 @@ public class GlobalExceptionHandler {
      * Bean Validation 校验失败（DTO 上的 @NotBlank / @Size 等）。
      * 把第一条失败原因回给前端，比笼统的「请求参数不合法」更有指导意义。
      */
-    @ExceptionHandler(org.springframework.web.bind.MethodArgumentNotValidException.class)
+    @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<ApiResponse<Void>> handleValidationException(
-            org.springframework.web.bind.MethodArgumentNotValidException e) {
+            MethodArgumentNotValidException e) {
         String message = e.getBindingResult().getFieldErrors().stream()
                 .map(error -> error.getDefaultMessage() == null
                         ? error.getField() + " 不合法"
@@ -57,9 +66,9 @@ public class GlobalExceptionHandler {
     /**
      * 直接放在方法参数上的约束（如 @PathVariable @Min(1)）校验失败。
      */
-    @ExceptionHandler(jakarta.validation.ConstraintViolationException.class)
+    @ExceptionHandler(ConstraintViolationException.class)
     public ResponseEntity<ApiResponse<Void>> handleConstraintViolation(
-            jakarta.validation.ConstraintViolationException e) {
+            ConstraintViolationException e) {
         String message = e.getConstraintViolations().stream()
                 .map(violation -> violation.getMessage())
                 .findFirst()
@@ -74,10 +83,10 @@ public class GlobalExceptionHandler {
      * 统一归为 4xx：这类错误不是服务端故障，不该占用 500 的告警通道。
      */
     @ExceptionHandler({
-            org.springframework.web.method.annotation.MethodArgumentTypeMismatchException.class,
-            org.springframework.web.bind.MissingServletRequestParameterException.class,
-            org.springframework.http.converter.HttpMessageNotReadableException.class,
-            org.springframework.web.multipart.MaxUploadSizeExceededException.class
+            MethodArgumentTypeMismatchException.class,
+            MissingServletRequestParameterException.class,
+            HttpMessageNotReadableException.class,
+            MaxUploadSizeExceededException.class
     })
     public ResponseEntity<ApiResponse<Void>> handleClientRequestException(Exception e) {
         log.warn("请求参数异常: {}", e.getMessage());
@@ -89,9 +98,9 @@ public class GlobalExceptionHandler {
      * Content-Type 不支持（例如对只接受 JSON 的接口提交表单）。
      * 语义上应返回 415，而不是 500。
      */
-    @ExceptionHandler(org.springframework.web.HttpMediaTypeNotSupportedException.class)
+    @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
     public ResponseEntity<ApiResponse<Void>> handleMediaTypeNotSupported(
-            org.springframework.web.HttpMediaTypeNotSupportedException e) {
+            HttpMediaTypeNotSupportedException e) {
         log.warn("不支持的 Content-Type: {}", e.getContentType());
         return ResponseEntity.status(HttpStatus.UNSUPPORTED_MEDIA_TYPE)
                 .body(ApiResponse.fail(415, "不支持的请求内容类型，请使用 application/json"));
@@ -100,9 +109,9 @@ public class GlobalExceptionHandler {
     /**
      * 请求方法不支持（例如用 GET 调用只能 POST 的接口）。
      */
-    @ExceptionHandler(org.springframework.web.HttpRequestMethodNotSupportedException.class)
+    @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
     public ResponseEntity<ApiResponse<Void>> handleMethodNotSupported(
-            org.springframework.web.HttpRequestMethodNotSupportedException e) {
+            HttpRequestMethodNotSupportedException e) {
         log.warn("不支持的请求方法: {}", e.getMethod());
         return ResponseEntity.status(HttpStatus.METHOD_NOT_ALLOWED)
                 .body(ApiResponse.fail(405, "不支持的请求方法"));
@@ -113,9 +122,9 @@ public class GlobalExceptionHandler {
      * 若不单独处理，会被下方的 Exception 兜底成 500「服务器内部错误」，
      * 既误导排查方向，也把框架内部提示文本透给了客户端。
      */
-    @ExceptionHandler(org.springframework.web.servlet.resource.NoResourceFoundException.class)
+    @ExceptionHandler(NoResourceFoundException.class)
     public ResponseEntity<ApiResponse<Void>> handleNoResourceFound(
-            org.springframework.web.servlet.resource.NoResourceFoundException e) {
+            NoResourceFoundException e) {
         log.warn("接口不存在: {} {}", e.getHttpMethod(), e.getResourcePath());
         return ResponseEntity.status(HttpStatus.NOT_FOUND)
                 .body(ApiResponse.fail(404, "接口不存在"));

@@ -66,26 +66,25 @@ public class LocalFileController {
         }
 
         try {
-            // 改用 java.awt.Desktop 直接打开：不经过 shell，
-            // 原先 Runtime.exec("cmd.exe /c start ... path") 会把 path 交给 cmd 二次解析，
-            // 路径里只要出现 & | ^ 等元字符就能跳出参数位执行任意命令。
-            if (!java.awt.Desktop.isDesktopSupported()) {
-                return ApiResponse.fail(500, "当前运行环境不支持打开本地文件夹（可能为无桌面环境）");
+            // 使用 ProcessBuilder 直接拉起操作系统文件管理器，不经过 shell（消除 cmd.exe 元字符注入风险），
+            // 同时避免 java.awt.Desktop 在 Spring Boot 默认 Headless 模式下无法打开的问题。
+            String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
+            if (os.contains("win")) {
+                new ProcessBuilder("explorer.exe", folder.getAbsolutePath()).start();
+            } else if (os.contains("mac")) {
+                new ProcessBuilder("open", folder.getAbsolutePath()).start();
+            } else if (os.contains("nix") || os.contains("nux")) {
+                new ProcessBuilder("xdg-open", folder.getAbsolutePath()).start();
+            } else if (java.awt.Desktop.isDesktopSupported() && java.awt.Desktop.getDesktop().isSupported(java.awt.Desktop.Action.OPEN)) {
+                java.awt.Desktop.getDesktop().open(folder);
+            } else {
+                return ApiResponse.fail(500, "当前操作系统不支持自动打开文件夹: " + os);
             }
-            java.awt.Desktop desktop = java.awt.Desktop.getDesktop();
-            if (!desktop.isSupported(java.awt.Desktop.Action.OPEN)) {
-                return ApiResponse.fail(500, "当前运行环境不支持打开本地文件夹");
-            }
-            desktop.open(folder);
             log.info("已打开本地文件夹: {}", folder.getAbsolutePath());
             return ApiResponse.ok();
-        } catch (IOException e) {
+        } catch (Exception e) {
             log.error("打开本地文件夹失败: {}", folder.getAbsolutePath(), e);
             return ApiResponse.fail(500, "打开文件夹失败：" + e.getMessage());
-        } catch (UnsupportedOperationException e) {
-            // java.awt.HeadlessException 是它的子类，一并在此捕获
-            log.error("当前环境不支持打开本地文件夹: {}", folder.getAbsolutePath(), e);
-            return ApiResponse.fail(500, "当前运行环境不支持打开本地文件夹");
         }
     }
 

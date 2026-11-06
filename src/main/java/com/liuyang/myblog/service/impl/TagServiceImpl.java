@@ -55,7 +55,7 @@ public class TagServiceImpl implements TagService {
         validateTag(tagDTO);
         BlogTag tag = new BlogTag();
         tag.setName(tagDTO.getName());
-        tag.setColor(tagDTO.getColor());
+        tag.setColor(StringUtils.hasText(tagDTO.getColor()) ? tagDTO.getColor().trim() : null);
         blogTagMapper.insert(tag);
         return tag.getId();
     }
@@ -68,7 +68,7 @@ public class TagServiceImpl implements TagService {
         validateTag(tagDTO);
         BlogTag tag = getTag(id);
         tag.setName(tagDTO.getName());
-        tag.setColor(tagDTO.getColor());
+        tag.setColor(StringUtils.hasText(tagDTO.getColor()) ? tagDTO.getColor().trim() : null);
         blogTagMapper.updateById(tag);
     }
     /**
