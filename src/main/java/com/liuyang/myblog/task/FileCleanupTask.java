@@ -85,15 +85,14 @@ public class FileCleanupTask {
             // 2. 检查引用情况
             boolean isReferenced = false;
 
-            // 2.1 检查文章内容和封面
-            // 显式用 and(...) 包住 or()：裸 or() 会与 MyBatis-Plus 自动追加的逻辑删除条件
-            // （deleted = 0）平级拼接，生成 deleted=0 AND content LIKE ? OR cover = ? 这种
-            // 优先级错乱的 SQL，导致已删除文章的封面被误判为仍被引用。
+            // 2.1 检查文章正文、摘要和封面（封面用 like 兼容带域名或查询参数的完整 URL）
             Long articleCount = blogArticleMapper.selectCount(new LambdaQueryWrapper<BlogArticle>()
                     .and(wrapper -> wrapper
                             .like(BlogArticle::getContent, url)
                             .or()
-                            .eq(BlogArticle::getCover, url)));
+                            .like(BlogArticle::getSummary, url)
+                            .or()
+                            .like(BlogArticle::getCover, url)));
             if (articleCount > 0) {
                 isReferenced = true;
             }
@@ -107,10 +106,10 @@ public class FileCleanupTask {
                 }
             }
 
-            // 2.3 检查友情链接头像
+            // 2.3 检查友情链接头像（like 兼容带域名的完整 URL）
             if (!isReferenced) {
                 Long linkCount = blogFriendLinkMapper.selectCount(new LambdaQueryWrapper<BlogFriendLink>()
-                        .eq(BlogFriendLink::getAvatar, url));
+                        .like(BlogFriendLink::getAvatar, url));
                 if (linkCount > 0) {
                     isReferenced = true;
                 }
@@ -125,10 +124,10 @@ public class FileCleanupTask {
                 }
             }
 
-            // 2.5 检查用户头像（避免误删管理员/用户头像）
+            // 2.5 检查用户头像（like 兼容带域名的完整 URL，避免误删管理员/用户头像）
             if (!isReferenced) {
                 Long userCount = blogUserMapper.selectCount(new LambdaQueryWrapper<BlogUser>()
-                        .eq(BlogUser::getAvatar, url));
+                        .like(BlogUser::getAvatar, url));
                 if (userCount > 0) {
                     isReferenced = true;
                 }

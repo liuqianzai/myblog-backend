@@ -4,6 +4,7 @@ import com.liuyang.myblog.common.ApiResponse;
 import com.liuyang.myblog.domain.dto.FriendLinkDTO;
 import com.liuyang.myblog.domain.po.BlogFriendLink;
 import com.liuyang.myblog.service.FriendLinkService;
+import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -47,7 +48,7 @@ public class AdminFriendLinkController {
      */
 
     @PostMapping
-    public ApiResponse<Long> create(@RequestBody FriendLinkDTO dto) {
+    public ApiResponse<Long> create(@Valid @RequestBody FriendLinkDTO dto) {
         return ApiResponse.ok(friendLinkService.create(dto));
     }
     /**
@@ -55,7 +56,7 @@ public class AdminFriendLinkController {
      */
 
     @PutMapping("/{id}")
-    public ApiResponse<Void> update(@PathVariable Long id, @RequestBody FriendLinkDTO dto) {
+    public ApiResponse<Void> update(@PathVariable Long id, @Valid @RequestBody FriendLinkDTO dto) {
         friendLinkService.update(id, dto);
         return ApiResponse.ok();
     }

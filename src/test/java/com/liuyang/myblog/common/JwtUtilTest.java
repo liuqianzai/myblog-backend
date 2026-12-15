@@ -80,4 +80,15 @@ class JwtUtilTest {
     void shouldFailFastWhenSecretTooShort() {
         assertThrows(IllegalStateException.class, () -> new JwtUtil("short-secret", 3600, objectMapper));
     }
+
+    @Test
+    @DisplayName("带版本号签发后可解析出正确的 tokenVersion")
+    void shouldRoundTripTokenVersion() {
+        JwtUtil jwtUtil = new JwtUtil(VALID_SECRET, 3600, objectMapper);
+
+        String token = jwtUtil.generateToken(7L, 3);
+
+        assertEquals(7L, jwtUtil.verifyToken(token));
+        assertEquals(3, jwtUtil.extractTokenVersion(token));
+    }
 }

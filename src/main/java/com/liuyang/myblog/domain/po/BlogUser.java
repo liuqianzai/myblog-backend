@@ -26,6 +26,7 @@ public class BlogUser {
     private String email;     // 你数据库有这个字段
     private String role;      // 你数据库有这个字段
     private Integer status;
+    private Integer tokenVersion;
 
     @TableField(fill = FieldFill.INSERT)
     private LocalDateTime createTime;

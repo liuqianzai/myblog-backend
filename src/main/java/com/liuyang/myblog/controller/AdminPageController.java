@@ -4,6 +4,7 @@ import com.liuyang.myblog.common.ApiResponse;
 import com.liuyang.myblog.domain.dto.PageDTO;
 import com.liuyang.myblog.domain.po.BlogPage;
 import com.liuyang.myblog.service.PageService;
+import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -47,7 +48,7 @@ public class AdminPageController {
      */
 
     @PostMapping
-    public ApiResponse<Long> create(@RequestBody PageDTO dto) {
+    public ApiResponse<Long> create(@Valid @RequestBody PageDTO dto) {
         return ApiResponse.ok(pageService.create(dto));
     }
     /**
@@ -55,7 +56,7 @@ public class AdminPageController {
      */
 
     @PutMapping("/{id}")
-    public ApiResponse<Void> update(@PathVariable Long id, @RequestBody PageDTO dto) {
+    public ApiResponse<Void> update(@PathVariable Long id, @Valid @RequestBody PageDTO dto) {
         pageService.update(id, dto);
         return ApiResponse.ok();
     }

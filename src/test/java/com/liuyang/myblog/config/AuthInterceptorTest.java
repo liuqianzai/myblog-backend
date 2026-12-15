@@ -126,6 +126,23 @@ class AuthInterceptorTest {
         assertEquals(401, response.getStatus());
     }
 
+    @Test
+    @DisplayName("令牌版本号落后于数据库（已登出或改密）时拒绝访问")
+    void testRevokedTokenVersionIsRejected() throws Exception {
+        BlogUser admin = user("admin", 1);
+        admin.setTokenVersion(2);
+        when(authService.verifyToken(TOKEN)).thenReturn(USER_ID);
+        when(authService.extractTokenVersion(TOKEN)).thenReturn(1);
+        when(blogUserMapper.selectById(USER_ID)).thenReturn(admin);
+
+        MockHttpServletRequest request = get("/admin/dashboard/stats");
+        request.addHeader("Authorization", "Bearer " + TOKEN);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        assertFalse(interceptor.preHandle(request, response, new Object()));
+        assertEquals(401, response.getStatus());
+    }
+
     private MockHttpServletRequest get(String path) {
         MockHttpServletRequest request = new MockHttpServletRequest("GET", path);
         request.setServletPath(path);

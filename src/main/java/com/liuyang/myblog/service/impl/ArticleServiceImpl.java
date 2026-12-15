@@ -9,6 +9,7 @@ import com.liuyang.myblog.domain.dto.ArticleDTO;
 import com.liuyang.myblog.domain.po.BlogArticle;
 import com.liuyang.myblog.domain.po.BlogArticleTag;
 import com.liuyang.myblog.domain.po.BlogCategory;
+import com.liuyang.myblog.domain.po.BlogComment;
 import com.liuyang.myblog.domain.po.BlogTag;
 import com.liuyang.myblog.domain.vo.ArchiveVO;
 import com.liuyang.myblog.domain.vo.ArticleImportItemVO;
@@ -17,18 +18,21 @@ import com.liuyang.myblog.domain.vo.ArticleVO;
 import com.liuyang.myblog.mapper.BlogArticleMapper;
 import com.liuyang.myblog.mapper.BlogArticleTagMapper;
 import com.liuyang.myblog.mapper.BlogCategoryMapper;
+import com.liuyang.myblog.mapper.BlogCommentMapper;
 import com.liuyang.myblog.mapper.BlogTagMapper;
 import com.liuyang.myblog.service.ArticleService;
 import com.liuyang.myblog.util.MarkdownParser;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -39,19 +43,27 @@ import java.util.stream.Collectors;
  * 文章业务逻辑接口实现类
  */
 public class ArticleServiceImpl implements ArticleService {
+    private static final int MAX_IMPORT_FILES = 50;
+
     private final BlogArticleMapper blogArticleMapper;
     private final BlogArticleTagMapper blogArticleTagMapper;
     private final BlogTagMapper blogTagMapper;
     private final BlogCategoryMapper blogCategoryMapper;
+    private final BlogCommentMapper blogCommentMapper;
+    private final TransactionTemplate transactionTemplate;
 
     public ArticleServiceImpl(BlogArticleMapper blogArticleMapper,
                               BlogArticleTagMapper blogArticleTagMapper,
                               BlogTagMapper blogTagMapper,
-                              BlogCategoryMapper blogCategoryMapper) {
+                              BlogCategoryMapper blogCategoryMapper,
+                              BlogCommentMapper blogCommentMapper,
+                              TransactionTemplate transactionTemplate) {
         this.blogArticleMapper = blogArticleMapper;
         this.blogArticleTagMapper = blogArticleTagMapper;
         this.blogTagMapper = blogTagMapper;
         this.blogCategoryMapper = blogCategoryMapper;
+        this.blogCommentMapper = blogCommentMapper;
+        this.transactionTemplate = transactionTemplate;
     }
     /**
      * 分页查询文章
@@ -169,6 +181,8 @@ public class ArticleServiceImpl implements ArticleService {
             throw BusinessException.notFound("article not found");
         }
         blogArticleTagMapper.delete(new LambdaQueryWrapper<BlogArticleTag>().eq(BlogArticleTag::getArticleId, id));
+        // 同步清理关联评论，避免仪表盘与评论列表出现已删文章的孤儿评论统计
+        blogCommentMapper.delete(new LambdaQueryWrapper<BlogComment>().eq(BlogComment::getArticleId, id));
     }    /**
      * validate文章
      */
@@ -330,6 +344,9 @@ public class ArticleServiceImpl implements ArticleService {
         if (files == null || files.isEmpty()) {
             throw BusinessException.badRequest("请选择需要上传的 Markdown 文件");
         }
+        if (files.size() > MAX_IMPORT_FILES) {
+            throw BusinessException.badRequest("单次最多批量导入 " + MAX_IMPORT_FILES + " 篇 Markdown 文档");
+        }
 
         if (defaultCategoryId != null && blogCategoryMapper.selectById(defaultCategoryId) == null) {
             throw BusinessException.badRequest("默认分类不存在");
@@ -337,14 +354,14 @@ public class ArticleServiceImpl implements ArticleService {
 
         // 遵循性能优先原则：一次性查询现有分类与标签，在内存中完成映射匹配，避免循环逐条查询
         List<BlogCategory> allCategories = blogCategoryMapper.selectList(null);
-        Map<String, Long> categoryMap = allCategories.stream()
+        Map<String, Long> categoryMap = new HashMap<>(allCategories.stream()
                 .filter(c -> StringUtils.hasText(c.getName()))
-                .collect(Collectors.toMap(c -> c.getName().trim().toLowerCase(), BlogCategory::getId, (k1, k2) -> k1));
+                .collect(Collectors.toMap(c -> c.getName().trim().toLowerCase(), BlogCategory::getId, (k1, k2) -> k1)));
 
         List<BlogTag> allTags = blogTagMapper.selectList(null);
-        Map<String, Long> tagMap = allTags.stream()
+        Map<String, Long> tagMap = new HashMap<>(allTags.stream()
                 .filter(t -> StringUtils.hasText(t.getName()))
-                .collect(Collectors.toMap(t -> t.getName().trim().toLowerCase(), BlogTag::getId, (k1, k2) -> k1));
+                .collect(Collectors.toMap(t -> t.getName().trim().toLowerCase(), BlogTag::getId, (k1, k2) -> k1)));
 
         List<ArticleImportItemVO> records = new ArrayList<>();
         int successCount = 0;
@@ -367,60 +384,79 @@ public class ArticleServiceImpl implements ArticleService {
             try {
                 String rawText = new String(file.getBytes(), StandardCharsets.UTF_8);
                 MarkdownParser.ParsedArticle parsed = MarkdownParser.parse(rawText, originalFilename);
-
-                // 匹配或创建分类
-                Long categoryId = defaultCategoryId;
-                if (StringUtils.hasText(parsed.getCategory())) {
-                    String catKey = parsed.getCategory().trim().toLowerCase();
-                    Long matchedCatId = categoryMap.get(catKey);
-                    if (matchedCatId != null) {
-                        categoryId = matchedCatId;
-                    } else {
-                        BlogCategory newCategory = new BlogCategory();
-                        newCategory.setName(parsed.getCategory().trim());
-                        newCategory.setSlug(parsed.getCategory().trim().toLowerCase().replace(" ", "-"));
-                        newCategory.setSort(0);
-                        blogCategoryMapper.insert(newCategory);
-                        categoryMap.put(catKey, newCategory.getId());
-                        categoryId = newCategory.getId();
-                    }
+                if (!StringUtils.hasText(parsed.getTitle()) || !StringUtils.hasText(parsed.getContent())) {
+                    records.add(new ArticleImportItemVO(originalFilename, null, null, false, "文章标题或正文为空"));
+                    failCount++;
+                    continue;
                 }
 
-                // 组装并保存文章（默认草稿状态 status = false，阅读量 0）
-                BlogArticle article = new BlogArticle();
-                article.setTitle(parsed.getTitle());
-                article.setSummary(parsed.getSummary());
-                article.setContent(parsed.getContent());
-                article.setCover(parsed.getCover());
-                article.setCategoryId(categoryId);
-                article.setIsTop(Boolean.TRUE.equals(parsed.getIsTop()));
-                article.setStatus(false);
-                article.setViewCount(0);
-                blogArticleMapper.insert(article);
+                // 每篇文章使用独立事务：单篇入库失败时自动回滚，不残留脏分类/脏标签，且不影响其他文件继续导入
+                Map<String, Long> pendingNewCategories = new HashMap<>();
+                Map<String, Long> pendingNewTags = new HashMap<>();
 
-                // 匹配或创建标签并建立关联
-                if (parsed.getTags() != null && !parsed.getTags().isEmpty()) {
-                    List<Long> tagIds = new ArrayList<>();
-                    for (String tagName : parsed.getTags()) {
-                        if (!StringUtils.hasText(tagName)) {
-                            continue;
+                BlogArticle imported = transactionTemplate.execute(status -> {
+                    Long categoryId = defaultCategoryId;
+                    if (StringUtils.hasText(parsed.getCategory())) {
+                        String trimmedCat = truncate(parsed.getCategory().trim(), 50);
+                        String catKey = trimmedCat.toLowerCase();
+                        Long matchedCatId = categoryMap.get(catKey);
+                        if (matchedCatId != null) {
+                            categoryId = matchedCatId;
+                        } else {
+                            BlogCategory newCategory = new BlogCategory();
+                            newCategory.setName(trimmedCat);
+                            newCategory.setSlug(truncate(trimmedCat.toLowerCase().replace(" ", "-"), 80));
+                            newCategory.setSort(0);
+                            blogCategoryMapper.insert(newCategory);
+                            pendingNewCategories.put(catKey, newCategory.getId());
+                            categoryId = newCategory.getId();
                         }
-                        String tagKey = tagName.trim().toLowerCase();
-                        Long matchedTagId = tagMap.get(tagKey);
-                        if (matchedTagId == null) {
-                            BlogTag newTag = new BlogTag();
-                            newTag.setName(tagName.trim());
-                            newTag.setColor("#1677ff");
-                            blogTagMapper.insert(newTag);
-                            tagMap.put(tagKey, newTag.getId());
-                            matchedTagId = newTag.getId();
-                        }
-                        tagIds.add(matchedTagId);
                     }
-                    saveArticleTags(article.getId(), tagIds);
-                }
 
-                records.add(new ArticleImportItemVO(originalFilename, article.getId(), article.getTitle(), true, null));
+                    // 组装并保存文章（默认草稿状态 status = false，阅读量 0）
+                    BlogArticle article = new BlogArticle();
+                    article.setTitle(truncate(parsed.getTitle().trim(), 255));
+                    article.setSummary(truncate(parsed.getSummary(), 500));
+                    article.setContent(parsed.getContent());
+                    article.setCover(truncate(parsed.getCover(), 255));
+                    article.setCategoryId(categoryId);
+                    article.setIsTop(Boolean.TRUE.equals(parsed.getIsTop()));
+                    article.setStatus(false);
+                    article.setViewCount(0);
+                    blogArticleMapper.insert(article);
+
+                    // 匹配或创建标签并建立关联
+                    if (parsed.getTags() != null && !parsed.getTags().isEmpty()) {
+                        List<Long> tagIds = new ArrayList<>();
+                        for (String tagName : parsed.getTags()) {
+                            if (!StringUtils.hasText(tagName)) {
+                                continue;
+                            }
+                            String trimmedTag = truncate(tagName.trim(), 50);
+                            String tagKey = trimmedTag.toLowerCase();
+                            Long matchedTagId = tagMap.containsKey(tagKey)
+                                    ? tagMap.get(tagKey)
+                                    : pendingNewTags.get(tagKey);
+                            if (matchedTagId == null) {
+                                BlogTag newTag = new BlogTag();
+                                newTag.setName(trimmedTag);
+                                newTag.setColor("#2563EB");
+                                blogTagMapper.insert(newTag);
+                                pendingNewTags.put(tagKey, newTag.getId());
+                                matchedTagId = newTag.getId();
+                            }
+                            tagIds.add(matchedTagId);
+                        }
+                        saveArticleTags(article.getId(), tagIds);
+                    }
+                    return article;
+                });
+
+                // 仅在单篇事务提交成功后才合并新增分类/标签到本地缓存
+                categoryMap.putAll(pendingNewCategories);
+                tagMap.putAll(pendingNewTags);
+
+                records.add(new ArticleImportItemVO(originalFilename, imported.getId(), imported.getTitle(), true, null));
                 successCount++;
             } catch (BusinessException e) {
                 records.add(new ArticleImportItemVO(originalFilename, null, null, false, "导入失败: " + e.getMessage()));
@@ -433,6 +469,13 @@ public class ArticleServiceImpl implements ArticleService {
         }
 
         return new ArticleImportVO(files.size(), successCount, failCount, records);
+    }
+
+    private String truncate(String value, int maxLength) {
+        if (value == null || value.length() <= maxLength) {
+            return value;
+        }
+        return value.substring(0, maxLength);
     }
 }
 

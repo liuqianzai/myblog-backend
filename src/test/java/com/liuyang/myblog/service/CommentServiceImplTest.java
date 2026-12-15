@@ -54,6 +54,7 @@ class CommentServiceImplTest {
         Page<BlogComment> page = new Page<>(1, 10);
         page.setTotal(1);
         page.setRecords(List.of(comment));
+        when(blogArticleMapper.selectCount(any())).thenReturn(1L);
         when(blogCommentMapper.selectPage(any(), any(LambdaQueryWrapper.class))).thenReturn(page);
 
         PageResult<CommentVO> result = commentService.pagePublicComments(10L, 1L, 10L);
@@ -63,6 +64,17 @@ class CommentServiceImplTest {
         assertEquals("访客", vo.getNickname());
         // CommentVO 根本没有 email 字段，这里再从序列化层面兜一层：确保不会被意外带出
         assertFalse(vo.toString().contains("visitor@example.com"));
+    }
+
+    @Test
+    @DisplayName("草稿或已删除文章的公开评论查询返回空列表")
+    void testPublicCommentsHideUnpublishedArticle() {
+        when(blogArticleMapper.selectCount(any())).thenReturn(0L);
+
+        PageResult<CommentVO> result = commentService.pagePublicComments(99L, 1L, 10L);
+
+        assertEquals(0L, result.getTotal());
+        assertTrue(result.getRecords().isEmpty());
     }
 
     @Test

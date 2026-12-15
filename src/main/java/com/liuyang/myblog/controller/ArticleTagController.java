@@ -4,6 +4,7 @@ import com.liuyang.myblog.common.ApiResponse;
 import com.liuyang.myblog.domain.dto.ArticleTagDTO;
 import com.liuyang.myblog.domain.po.BlogArticleTag;
 import com.liuyang.myblog.service.ArticleTagService;
+import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -39,7 +40,7 @@ public class ArticleTagController {
      */
 
     @PostMapping
-    public ApiResponse<Long> createRelation(@RequestBody ArticleTagDTO articleTagDTO) {
+    public ApiResponse<Long> createRelation(@Valid @RequestBody ArticleTagDTO articleTagDTO) {
         return ApiResponse.ok(articleTagService.createRelation(articleTagDTO));
     }
     /**

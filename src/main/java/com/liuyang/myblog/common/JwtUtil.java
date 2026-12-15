@@ -47,12 +47,23 @@ public class JwtUtil {
     }
 
     /**
-     * 生成 JWT 令牌
+     * 生成 JWT 令牌（默认版本号 0）
      *
      * @param userId 用户ID
      * @return 包含签名的标准 JWT Token
      */
     public String generateToken(Long userId) {
+        return generateToken(userId, 0);
+    }
+
+    /**
+     * 生成带版本号的 JWT 令牌（用于支持登出与改密后服务端主动失效）
+     *
+     * @param userId       用户ID
+     * @param tokenVersion 当前用户的令牌版本号
+     * @return 包含签名的标准 JWT Token
+     */
+    public String generateToken(Long userId, int tokenVersion) {
         try {
             long now = System.currentTimeMillis() / 1000;
             long exp = now + expireSeconds;
@@ -63,6 +74,7 @@ public class JwtUtil {
 
             Map<String, Object> payload = new HashMap<>();
             payload.put("sub", String.valueOf(userId));
+            payload.put("ver", tokenVersion);
             payload.put("iat", now);
             payload.put("exp", exp);
 
@@ -85,6 +97,29 @@ public class JwtUtil {
      * @return 合法且未过期返回用户ID，否则返回 null
      */
     public Long verifyToken(String token) {
+        JsonNode payload = verifyAndParsePayload(token);
+        if (payload == null) {
+            return null;
+        }
+        try {
+            return Long.parseLong(payload.get("sub").asText());
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /**
+     * 提取已校验令牌中的版本号；历史无 ver 字段的旧令牌按 0 处理。
+     */
+    public int extractTokenVersion(String token) {
+        JsonNode payload = verifyAndParsePayload(token);
+        if (payload == null || !payload.has("ver")) {
+            return 0;
+        }
+        return payload.get("ver").asInt(0);
+    }
+
+    private JsonNode verifyAndParsePayload(String token) {
         if (token == null || token.isBlank()) {
             return null;
         }
@@ -105,6 +140,10 @@ public class JwtUtil {
         }
 
         try {
+            JsonNode headerNode = objectMapper.readTree(Base64.getUrlDecoder().decode(encodedHeader));
+            if (!"HS256".equals(headerNode.path("alg").asText())) {
+                return null;
+            }
             byte[] payloadBytes = Base64.getUrlDecoder().decode(encodedPayload);
             JsonNode jsonNode = objectMapper.readTree(payloadBytes);
             if (!jsonNode.has("exp") || !jsonNode.has("sub")) {
@@ -115,7 +154,7 @@ public class JwtUtil {
             if (now > exp) {
                 return null; // 已过期
             }
-            return Long.parseLong(jsonNode.get("sub").asText());
+            return jsonNode;
         } catch (Exception e) {
             return null;
         }

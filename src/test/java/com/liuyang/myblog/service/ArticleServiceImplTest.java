@@ -5,6 +5,7 @@ import com.liuyang.myblog.domain.po.BlogArticle;
 import com.liuyang.myblog.mapper.BlogArticleMapper;
 import com.liuyang.myblog.mapper.BlogArticleTagMapper;
 import com.liuyang.myblog.mapper.BlogCategoryMapper;
+import com.liuyang.myblog.mapper.BlogCommentMapper;
 import com.liuyang.myblog.mapper.BlogTagMapper;
 import com.liuyang.myblog.service.impl.ArticleServiceImpl;
 import org.junit.jupiter.api.BeforeEach;
@@ -14,6 +15,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -29,13 +31,18 @@ class ArticleServiceImplTest {
     private BlogTagMapper blogTagMapper;
     @Mock
     private BlogCategoryMapper blogCategoryMapper;
+    @Mock
+    private BlogCommentMapper blogCommentMapper;
+    @Mock
+    private TransactionTemplate transactionTemplate;
 
     private ArticleServiceImpl articleService;
 
     @BeforeEach
     void setUp() {
         articleService = new ArticleServiceImpl(
-                blogArticleMapper, blogArticleTagMapper, blogTagMapper, blogCategoryMapper
+                blogArticleMapper, blogArticleTagMapper, blogTagMapper,
+                blogCategoryMapper, blogCommentMapper, transactionTemplate
         );
     }
 
@@ -66,5 +73,16 @@ class ArticleServiceImplTest {
         assertNull(updated.getViewCount(), "编辑文章不应把旧 viewCount 写回数据库");
         assertEquals(Boolean.TRUE, updated.getIsTop(), "未传 isTop 时应保留原置顶状态");
         assertEquals(Boolean.FALSE, updated.getStatus(), "未传 status 时应保留原草稿状态");
+    }
+
+    @Test
+    @DisplayName("删除文章时同步清理关联标签与评论，避免仪表盘残留幽灵评论数")
+    void testDeleteArticleCleansUpCommentsAndTags() {
+        when(blogArticleMapper.deleteById(10L)).thenReturn(1);
+
+        articleService.deleteArticle(10L);
+
+        verify(blogArticleTagMapper).delete(any());
+        verify(blogCommentMapper).delete(any());
     }
 }

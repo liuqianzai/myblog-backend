@@ -1,6 +1,7 @@
 package com.liuyang.myblog.domain.dto;
 
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import lombok.Data;
 
@@ -19,6 +20,7 @@ public class ArticleDTO {
     private String content;
 
     @Size(max = 255, message = "封面地址长度不能超过 255 个字符")
+    @Pattern(regexp = "^$|^(https?://|/).*$", message = "封面地址必须为 http(s) 链接或站内相对路径")
     private String cover;
 
     private Long categoryId;

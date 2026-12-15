@@ -1,6 +1,7 @@
 package com.liuyang.myblog.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.liuyang.myblog.common.BusinessException;
 import com.liuyang.myblog.common.JwtUtil;
 import com.liuyang.myblog.domain.dto.ChangePasswordDTO;
@@ -13,6 +14,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.nio.charset.StandardCharsets;
@@ -54,14 +56,18 @@ public class AuthServiceImpl implements AuthService {
                 .eq(BlogUser::getStatus, 1)
                 .last("limit 1"));
         if (user == null || !Integer.valueOf(1).equals(user.getStatus())) {
+            log.warn("登录失败：账号不存在或已禁用 username={}", loginDTO.getUsername());
             throw BusinessException.unauthorized("invalid username or password");
         }
 
-        if (!matchesAndUpgrade(loginDTO.getPassword(), user)) {
+        if (!matchesAndUpgrade(loginDTO.getPassword(), user, true)) {
+            log.warn("登录失败：密码错误 username={}", loginDTO.getUsername());
             throw BusinessException.unauthorized("invalid username or password");
         }
 
-        String token = jwtUtil.generateToken(user.getId());
+        int tokenVersion = user.getTokenVersion() == null ? 0 : user.getTokenVersion();
+        String token = jwtUtil.generateToken(user.getId(), tokenVersion);
+        log.info("用户登录成功 userId={}, username={}", user.getId(), user.getUsername());
         return new LoginVO(token, user.getUsername(), user.getNickname());
     }
 
@@ -73,18 +79,31 @@ public class AuthServiceImpl implements AuthService {
         return jwtUtil.verifyToken(token);
     }
 
-    /**
-     * logout
-     */
     @Override
-    public void logout(String token) {
-        // JWT 为无状态令牌，登出由前端清除客户端缓存即可
+    public int extractTokenVersion(String token) {
+        return jwtUtil.extractTokenVersion(token);
     }
 
     /**
-     * change密码
+     * 退出登录：递增该用户的 token_version，使此前签发的所有 JWT 立即失效
      */
     @Override
+    public void logout(String token) {
+        Long userId = jwtUtil.verifyToken(token);
+        if (userId == null) {
+            return;
+        }
+        blogUserMapper.update(null, new LambdaUpdateWrapper<BlogUser>()
+                .eq(BlogUser::getId, userId)
+                .setSql("token_version = COALESCE(token_version, 0) + 1"));
+        log.info("用户登出并吊销历史令牌 userId={}", userId);
+    }
+
+    /**
+     * 修改密码：校验旧密码后更新为 BCrypt 哈希，并递增 token_version 使所有旧令牌失效
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
     public void changePassword(Long userId, ChangePasswordDTO changePasswordDTO) {
         if (userId == null) {
             throw BusinessException.unauthorized("unauthorized");
@@ -102,20 +121,23 @@ public class AuthServiceImpl implements AuthService {
         if (user == null) {
             throw BusinessException.unauthorized("unauthorized");
         }
-        if (!matchesAndUpgrade(changePasswordDTO.getOldPassword(), user)) {
+        if (!matchesAndUpgrade(changePasswordDTO.getOldPassword(), user, false)) {
+            log.warn("修改密码失败：旧密码校验不通过 userId={}", userId);
             throw BusinessException.unauthorized("old password is incorrect");
         }
+        int nextVersion = (user.getTokenVersion() == null ? 0 : user.getTokenVersion()) + 1;
         user.setPasswordHash(passwordEncoder.encode(changePasswordDTO.getNewPassword()));
+        user.setTokenVersion(nextVersion);
         blogUserMapper.updateById(user);
+        log.info("用户修改密码成功并刷新令牌版本 userId={}, tokenVersion={}", userId, nextVersion);
     }
 
     /**
-     * 校验密码，并在命中旧版 SHA-256 哈希时顺带升级为 BCrypt。
+     * 校验密码，并在命中旧版 SHA-256 哈希时按需升级为 BCrypt。
      *
-     * 这样库中已有的账号可以继续登录，登录成功后自动换成 BCrypt 哈希，
-     * 不需要停机改密码，也不会把用户锁在门外。
+     * @param upgradeIfLegacy 命中旧版哈希后是否顺带写库升级（登录时为 true，改密时为 false 避免重复写库）
      */
-    private boolean matchesAndUpgrade(String rawPassword, BlogUser user) {
+    private boolean matchesAndUpgrade(String rawPassword, BlogUser user, boolean upgradeIfLegacy) {
         String storedHash = user.getPasswordHash();
         if (!StringUtils.hasText(storedHash)) {
             return false;
@@ -125,7 +147,7 @@ public class AuthServiceImpl implements AuthService {
             return passwordEncoder.matches(rawPassword, storedHash);
         }
 
-        // ---- 以下为旧版 SHA-256 兼容逻辑，命中后立即升级 ----
+        // ---- 以下为旧版 SHA-256 兼容逻辑，命中后按需升级 ----
         if (!StringUtils.hasText(legacyPasswordSalt)) {
             log.warn("账号 {} 使用旧版密码哈希，但 blog.auth.password-salt 未配置，无法完成校验", user.getUsername());
             return false;
@@ -139,9 +161,11 @@ public class AuthServiceImpl implements AuthService {
             return false;
         }
 
-        user.setPasswordHash(passwordEncoder.encode(rawPassword));
-        blogUserMapper.updateById(user);
-        log.info("账号 {} 的密码哈希已从旧版 SHA-256 自动升级为 BCrypt", user.getUsername());
+        if (upgradeIfLegacy) {
+            user.setPasswordHash(passwordEncoder.encode(rawPassword));
+            blogUserMapper.updateById(user);
+            log.info("账号 {} 的密码哈希已从旧版 SHA-256 自动升级为 BCrypt", user.getUsername());
+        }
         return true;
     }
 

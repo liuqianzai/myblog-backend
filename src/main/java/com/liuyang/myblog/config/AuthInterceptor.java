@@ -44,6 +44,11 @@ public class AuthInterceptor implements HandlerInterceptor {
             if (user == null || !Integer.valueOf(1).equals(user.getStatus())) {
                 return reject(response, 401, "unauthorized");
             }
+            // 校验令牌版本号：登出或修改密码后 tokenVersion 会递增，历史 JWT 立即失效
+            int expectedVersion = user.getTokenVersion() == null ? 0 : user.getTokenVersion();
+            if (authService.extractTokenVersion(token) != expectedVersion) {
+                return reject(response, 401, "unauthorized");
+            }
             // 后台管理接口（以及配置的写操作）必须是管理员角色。
             // 原来只要令牌有效，任何登录用户都能调用 /admin/**，等于越权。
             if (requiresAdmin(request) && !isAdmin(user)) {

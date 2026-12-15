@@ -124,6 +124,23 @@ class AuthServiceImplTest {
         assertTrue(user.getPasswordHash().startsWith("$2"));
         assertTrue(passwordEncoder.matches("brand-new-password", user.getPasswordHash()));
         assertFalse(passwordEncoder.matches("old-password", user.getPasswordHash()));
+        assertEquals(1, user.getTokenVersion(), "修改密码后应递增 tokenVersion 使历史令牌失效");
+        // 旧版 SHA-256 账号改密只需写库一次，不再多余升级旧密码
+        verify(blogUserMapper, times(1)).updateById(user);
+    }
+
+    @Test
+    @DisplayName("退出登录会递增数据库中的 token_version 使历史令牌失效")
+    void testLogoutIncrementsTokenVersion() {
+        BlogUser user = buildUser(passwordEncoder.encode("correct-password"));
+        user.setTokenVersion(2);
+        when(blogUserMapper.selectOne(any())).thenReturn(user);
+
+        LoginVO loginVO = authService.login(login("correct-password"));
+        assertEquals(2, authService.extractTokenVersion(loginVO.getToken()));
+
+        authService.logout(loginVO.getToken());
+        verify(blogUserMapper, times(1)).update(isNull(), any());
     }
 
     @Test

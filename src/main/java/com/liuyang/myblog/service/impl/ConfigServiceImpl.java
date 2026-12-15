@@ -8,6 +8,7 @@ import com.liuyang.myblog.domain.vo.PublicConfigVO;
 import com.liuyang.myblog.mapper.BlogConfigMapper;
 import com.liuyang.myblog.service.ConfigService;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.util.List;
@@ -64,15 +65,17 @@ public class ConfigServiceImpl implements ConfigService {
      */
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void saveConfig(ConfigDTO configDTO) {
         if (configDTO == null || !StringUtils.hasText(configDTO.getConfigKey())) {
             throw BusinessException.badRequest("config key is required");
         }
+        String normalizedKey = configDTO.getConfigKey().trim();
         BlogConfig config = new BlogConfig();
-        config.setConfigKey(configDTO.getConfigKey());
+        config.setConfigKey(normalizedKey);
         config.setConfigValue(configDTO.getConfigValue());
         config.setRemark(configDTO.getRemark());
-        if (blogConfigMapper.selectById(config.getConfigKey()) == null) {
+        if (blogConfigMapper.selectById(normalizedKey) == null) {
             blogConfigMapper.insert(config);
         } else {
             blogConfigMapper.updateById(config);

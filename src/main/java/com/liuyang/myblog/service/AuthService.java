@@ -16,7 +16,14 @@ public interface AuthService {/**
      */
 
 
-    Long verifyToken(String token);    /**
+    Long verifyToken(String token);
+
+    /**
+     * 提取令牌版本号（用于服务端登出/改密失效校验）
+     */
+    int extractTokenVersion(String token);
+
+    /**
      * logout
      */
 

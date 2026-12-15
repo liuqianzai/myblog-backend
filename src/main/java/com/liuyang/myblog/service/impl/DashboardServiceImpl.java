@@ -1,10 +1,5 @@
 package com.liuyang.myblog.service.impl;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
-import com.liuyang.myblog.domain.po.BlogArticle;
-import com.liuyang.myblog.domain.po.BlogComment;
-import com.liuyang.myblog.domain.po.BlogTag;
 import com.liuyang.myblog.domain.vo.DashboardStatsVO;
 import com.liuyang.myblog.mapper.BlogArticleMapper;
 import com.liuyang.myblog.mapper.BlogCategoryMapper;
@@ -12,8 +7,9 @@ import com.liuyang.myblog.mapper.BlogCommentMapper;
 import com.liuyang.myblog.mapper.BlogTagMapper;
 import com.liuyang.myblog.service.DashboardService;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
-import java.util.List;
+import java.util.Map;
 
 @Service
 /**
@@ -34,29 +30,26 @@ public class DashboardServiceImpl implements DashboardService {
         this.blogCommentMapper = blogCommentMapper;
         this.blogCategoryMapper = blogCategoryMapper;
     }
-    /**
-     * 获取统计数据
-     */
 
+    /**
+     * 获取统计数据（按表条件聚合，将原 8 条 SQL 合并为 4 条并在只读事务中保证快照一致）
+     */
     @Override
+    @Transactional(readOnly = true)
     public DashboardStatsVO getStats() {
-        long totalArticles = blogArticleMapper.selectCount(null);
-        long publishedArticles = blogArticleMapper.selectCount(new LambdaQueryWrapper<BlogArticle>()
-                .eq(BlogArticle::getStatus, Boolean.TRUE));
-        long hiddenArticles = blogArticleMapper.selectCount(new LambdaQueryWrapper<BlogArticle>()
-                .eq(BlogArticle::getStatus, Boolean.FALSE));
+        Map<String, Object> articleStats = blogArticleMapper.selectArticleStats();
+        Map<String, Object> commentStats = blogCommentMapper.selectCommentStats();
+
+        long totalArticles = extractLong(articleStats, "totalArticles");
+        long publishedArticles = extractLong(articleStats, "publishedArticles");
+        long hiddenArticles = extractLong(articleStats, "hiddenArticles");
+        long totalViews = extractLong(articleStats, "totalViews");
+
+        long totalComments = extractLong(commentStats, "totalComments");
+        long pendingComments = extractLong(commentStats, "pendingComments");
+
         long totalTags = blogTagMapper.selectCount(null);
         long totalCategories = blogCategoryMapper.selectCount(null);
-        long totalComments = blogCommentMapper.selectCount(null);
-        long pendingComments = blogCommentMapper.selectCount(new LambdaQueryWrapper<BlogComment>()
-                .eq(BlogComment::getApproved, Boolean.FALSE));
-
-        List<Object> sumResult = blogArticleMapper.selectObjs(new QueryWrapper<BlogArticle>()
-                .select("COALESCE(SUM(view_count), 0)"));
-        long totalViews = 0L;
-        if (!sumResult.isEmpty() && sumResult.get(0) != null) {
-            totalViews = Long.parseLong(sumResult.get(0).toString());
-        }
 
         return new DashboardStatsVO(
                 totalArticles,
@@ -68,5 +61,28 @@ public class DashboardServiceImpl implements DashboardService {
                 pendingComments,
                 totalViews
         );
+    }
+
+    private long extractLong(Map<String, Object> row, String key) {
+        if (row == null) {
+            return 0L;
+        }
+        Object value = row.get(key);
+        if (value == null) {
+            // 兼容不同数据库驱动返回小写列名的情况
+            for (Map.Entry<String, Object> entry : row.entrySet()) {
+                if (entry.getKey() != null && entry.getKey().equalsIgnoreCase(key)) {
+                    value = entry.getValue();
+                    break;
+                }
+            }
+        }
+        if (value == null) {
+            return 0L;
+        }
+        if (value instanceof Number number) {
+            return number.longValue();
+        }
+        return Long.parseLong(value.toString());
     }
 }

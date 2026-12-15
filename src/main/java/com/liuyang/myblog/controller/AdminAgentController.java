@@ -5,6 +5,7 @@ import com.liuyang.myblog.common.AuthContext;
 import com.liuyang.myblog.domain.dto.AgentEventDTO;
 import com.liuyang.myblog.domain.vo.AgentSuggestActionVO;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -23,7 +24,7 @@ public class AdminAgentController {
      * 根据后台事件上下文获取下一步操作联想列表
      */
     @PostMapping("/actions/suggest")
-    public ApiResponse<List<AgentSuggestActionVO>> suggestAdminActions(@RequestBody AgentEventDTO eventDTO,
+    public ApiResponse<List<AgentSuggestActionVO>> suggestAdminActions(@Valid @RequestBody AgentEventDTO eventDTO,
                                                                       HttpServletRequest request) {
         Long currentUserId = (Long) request.getAttribute(AuthContext.USER_ID_ATTRIBUTE);
         if (currentUserId == null) {

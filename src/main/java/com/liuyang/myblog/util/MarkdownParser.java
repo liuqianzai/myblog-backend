@@ -2,7 +2,9 @@ package com.liuyang.myblog.util;
 
 import lombok.Data;
 import org.springframework.util.StringUtils;
+import org.yaml.snakeyaml.LoaderOptions;
 import org.yaml.snakeyaml.Yaml;
+import org.yaml.snakeyaml.constructor.SafeConstructor;
 
 import java.util.*;
 import java.util.regex.Matcher;
@@ -93,7 +95,9 @@ public class MarkdownParser {
 
     private static void parseYamlMetadata(String yamlContent, ParsedArticle article) {
         try {
-            Yaml yaml = new Yaml();
+            LoaderOptions options = new LoaderOptions();
+            options.setAllowDuplicateKeys(false);
+            Yaml yaml = new Yaml(new SafeConstructor(options));
             Object loaded = yaml.load(yamlContent);
             if (!(loaded instanceof Map<?, ?> map)) {
                 return;
@@ -123,8 +127,13 @@ public class MarkdownParser {
                 categoryObj = map.get("categories");
             }
             if (categoryObj != null) {
-                if (categoryObj instanceof List<?> list && !list.isEmpty()) {
-                    article.setCategory(list.get(0).toString().trim());
+                if (categoryObj instanceof List<?> list) {
+                    for (Object item : list) {
+                        if (item != null && StringUtils.hasText(item.toString())) {
+                            article.setCategory(item.toString().trim());
+                            break;
+                        }
+                    }
                 } else if (StringUtils.hasText(categoryObj.toString())) {
                     article.setCategory(categoryObj.toString().trim());
                 }
@@ -181,7 +190,7 @@ public class MarkdownParser {
         String plain = content.replaceAll("```[\\s\\S]*?```", " ")
                 .replaceAll("!\\[.*?\\]\\(.*?\\)", " ")
                 .replaceAll("\\[(.*?)\\]\\(.*?\\)", "$1")
-                .replaceAll("^#+\\s+", " ")
+                .replaceAll("(?m)^#+\\s+", " ")
                 .replaceAll("[*`>_~\\-]", " ")
                 .replaceAll("\\s+", " ")
                 .trim();

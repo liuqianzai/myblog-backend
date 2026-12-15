@@ -38,7 +38,16 @@ public class CommentServiceImpl implements CommentService {
         if (articleId == null) {
             throw BusinessException.badRequest("article id is required");
         }
-        PageResult<BlogComment> source = pageComments(articleId, Boolean.TRUE, page, size);
+        long pageNo = page == null || page < 1 ? 1 : page;
+        long pageSize = size == null || size < 1 ? 10 : Math.min(size, 100);
+        // 仅允许查询已发布且未删除文章的公开评论，防止草稿或已删文章的评论泄露
+        Long visibleArticleCount = blogArticleMapper.selectCount(new LambdaQueryWrapper<BlogArticle>()
+                .eq(BlogArticle::getId, articleId)
+                .eq(BlogArticle::getStatus, Boolean.TRUE));
+        if (visibleArticleCount == null || visibleArticleCount == 0) {
+            return new PageResult<>(0L, pageNo, pageSize, List.of());
+        }
+        PageResult<BlogComment> source = pageComments(articleId, Boolean.TRUE, pageNo, pageSize);
         // 转成 VO 输出：实体里的 email 属于评论者个人信息，不能随公开列表返回
         List<CommentVO> records = source.getRecords().stream().map(comment -> {
             CommentVO vo = new CommentVO();

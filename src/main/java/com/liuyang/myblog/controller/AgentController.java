@@ -8,6 +8,7 @@ import com.liuyang.myblog.domain.vo.ArticleSimpleVO;
 import com.liuyang.myblog.service.AgentRecommendService;
 import com.liuyang.myblog.service.PetReactionService;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -31,7 +32,7 @@ public class AgentController {
      * 前端行为感知事件上报与小宠物气泡响应
      */
     @PostMapping("/pet/bubble")
-    public ApiResponse<AgentPetBubbleVO> reactPetBubble(@RequestBody AgentEventDTO eventDTO, HttpServletRequest request) {
+    public ApiResponse<AgentPetBubbleVO> reactPetBubble(@Valid @RequestBody AgentEventDTO eventDTO, HttpServletRequest request) {
         // 仅当登录态为管理员时才向小宠物透传用户 ID，防止普通账号触发管理员专属动作提示
         Long adminUserId = Boolean.TRUE.equals(request.getAttribute(AuthContext.IS_ADMIN_ATTRIBUTE))
                 ? (Long) request.getAttribute(AuthContext.USER_ID_ATTRIBUTE)

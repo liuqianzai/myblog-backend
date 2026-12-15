@@ -69,9 +69,10 @@ class FileServiceImplTest {
     }
 
     @Test
-    @DisplayName("普通图片可以正常上传并落库")
+    @DisplayName("合法 PNG 文件头可以正常上传并落库")
     void testPngUploadSucceeds() {
-        MockMultipartFile file = new MockMultipartFile("file", "photo.PNG", "image/png", new byte[]{1, 2, 3});
+        byte[] validPngHeader = new byte[]{(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00};
+        MockMultipartFile file = new MockMultipartFile("file", "photo.PNG", "image/png", validPngHeader);
 
         var result = fileService.uploadImage(file);
 
@@ -79,5 +80,17 @@ class FileServiceImplTest {
         assertTrue(result.getUrl().startsWith("/api/files/"));
         assertTrue(result.getFilename().endsWith(".png"));
         verify(blogFileMapper).insert(any());
+    }
+
+    @Test
+    @DisplayName("伪装成 .png 后缀的非图片内容被魔数校验拒绝")
+    void testSpoofedPngMagicBytesRejected() {
+        MockMultipartFile fakePng = new MockMultipartFile(
+                "file", "evil.png", "image/png", "<script>alert(1)</script>".getBytes());
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> fileService.uploadImage(fakePng));
+
+        assertEquals(400, ex.getCode());
+        verify(blogFileMapper, never()).insert(any());
     }
 }
