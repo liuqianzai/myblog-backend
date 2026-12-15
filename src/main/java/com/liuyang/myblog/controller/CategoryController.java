@@ -3,6 +3,7 @@ package com.liuyang.myblog.controller;
 import com.liuyang.myblog.common.ApiResponse;
 import com.liuyang.myblog.domain.dto.CategoryDTO;
 import com.liuyang.myblog.domain.po.BlogCategory;
+import com.liuyang.myblog.domain.vo.CategoryTagVO;
 import com.liuyang.myblog.service.CategoryService;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -42,6 +43,14 @@ public class CategoryController {
     @GetMapping("/{id}")
     public ApiResponse<BlogCategory> getCategory(@PathVariable Long id) {
         return ApiResponse.ok(categoryService.getCategory(id));
+    }
+
+    /**
+     * 查询分类下已发布文章关联的标签列表
+     */
+    @GetMapping("/{id}/tags")
+    public ApiResponse<List<CategoryTagVO>> listCategoryTags(@PathVariable Long id) {
+        return ApiResponse.ok(categoryService.listCategoryTags(id));
     }
     /**
      * 创建分类

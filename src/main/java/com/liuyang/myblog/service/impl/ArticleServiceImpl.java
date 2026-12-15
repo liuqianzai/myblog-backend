@@ -71,7 +71,7 @@ public class ArticleServiceImpl implements ArticleService {
 
     @Override
     public PageResult<ArticleVO> pageArticles(Long page, Long size, String keyword, Boolean status,
-                                               Long categoryId, Long tagId, boolean includeContent) {
+                                               Long categoryId, List<Long> tagIds, boolean includeContent) {
         long pageNo = page == null || page < 1 ? 1 : page;
         long pageSize = size == null || size < 1 ? 10 : Math.min(size, 100);
         LambdaQueryWrapper<BlogArticle> wrapper = new LambdaQueryWrapper<BlogArticle>()
@@ -88,14 +88,23 @@ public class ArticleServiceImpl implements ArticleService {
         if (categoryId != null) {
             wrapper.eq(BlogArticle::getCategoryId, categoryId);
         }
-        if (tagId != null) {
-            List<Long> articleIds = blogArticleTagMapper.selectList(new LambdaQueryWrapper<BlogArticleTag>()
-                            .eq(BlogArticleTag::getTagId, tagId))
-                    .stream()
-                    .map(BlogArticleTag::getArticleId)
-                    .distinct()
-                    .toList();
-            if (articleIds.isEmpty()) {
+        List<Long> distinctTagIds = tagIds == null ? Collections.emptyList() : tagIds.stream()
+                .filter(java.util.Objects::nonNull)
+                .distinct()
+                .toList();
+        if (!distinctTagIds.isEmpty()) {
+            List<Long> articleIds;
+            if (distinctTagIds.size() == 1) {
+                articleIds = blogArticleTagMapper.selectList(new LambdaQueryWrapper<BlogArticleTag>()
+                                .eq(BlogArticleTag::getTagId, distinctTagIds.get(0)))
+                        .stream()
+                        .map(BlogArticleTag::getArticleId)
+                        .distinct()
+                        .toList();
+            } else {
+                articleIds = blogArticleTagMapper.selectArticleIdsByAllTags(distinctTagIds, distinctTagIds.size());
+            }
+            if (articleIds == null || articleIds.isEmpty()) {
                 return new PageResult<>(0L, pageNo, pageSize, Collections.emptyList());
             }
             wrapper.in(BlogArticle::getId, articleIds);

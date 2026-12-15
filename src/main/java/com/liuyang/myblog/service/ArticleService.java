@@ -19,13 +19,22 @@ public interface ArticleService {
     ArticleImportVO importArticles(List<MultipartFile> files, Long defaultCategoryId);
 
     /**
+     * 分页查询文章（支持多选标签交集筛选）
+     */
+    PageResult<ArticleVO> pageArticles(Long page, Long size, String keyword, Boolean status,
+                                       Long categoryId, List<Long> tagIds, boolean includeContent);
+
+    /**
      * 分页查询文章
      *
      * @param includeContent 是否在列表里带正文。前台列表不需要正文（longtext 会让响应体积膨胀几十倍），
      *                       后台列表按原样返回，保持既有行为不变
      */
-    PageResult<ArticleVO> pageArticles(Long page, Long size, String keyword, Boolean status,
-                                       Long categoryId, Long tagId, boolean includeContent);
+    default PageResult<ArticleVO> pageArticles(Long page, Long size, String keyword, Boolean status,
+                                               Long categoryId, Long tagId, boolean includeContent) {
+        List<Long> tagIds = tagId == null ? null : List.of(tagId);
+        return pageArticles(page, size, keyword, status, categoryId, tagIds, includeContent);
+    }
 
     /**
      * 分页查询文章（默认带正文，兼容历史调用）

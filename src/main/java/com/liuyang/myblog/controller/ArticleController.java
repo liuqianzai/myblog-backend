@@ -10,6 +10,9 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.ArrayList;
+import java.util.List;
+
 @RestController
 @RequestMapping("/articles")
 /**
@@ -27,8 +30,22 @@ public class ArticleController {
                                                            @RequestParam(required = false) Long size,
                                                            @RequestParam(required = false) String keyword,
                                                            @RequestParam(required = false) Long categoryId,
-                                                           @RequestParam(required = false) Long tagId) {
-        return ApiResponse.ok(articleService.pageArticles(page, size, keyword, Boolean.TRUE, categoryId, tagId, false));
+                                                           @RequestParam(required = false) Long tagId,
+                                                           @RequestParam(required = false) List<Long> tagIds) {
+        List<Long> mergedTagIds = mergeTagIds(tagId, tagIds);
+        return ApiResponse.ok(articleService.pageArticles(page, size, keyword, Boolean.TRUE, categoryId, mergedTagIds, false));
+    }
+
+    private List<Long> mergeTagIds(Long tagId, List<Long> tagIds) {
+        if (tagId == null) {
+            return tagIds;
+        }
+        List<Long> merged = new ArrayList<>();
+        merged.add(tagId);
+        if (tagIds != null) {
+            merged.addAll(tagIds);
+        }
+        return merged;
     }
     /**
      * 获取文章

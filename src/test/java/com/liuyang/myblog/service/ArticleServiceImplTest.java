@@ -1,7 +1,9 @@
 package com.liuyang.myblog.service;
 
+import com.liuyang.myblog.common.PageResult;
 import com.liuyang.myblog.domain.dto.ArticleDTO;
 import com.liuyang.myblog.domain.po.BlogArticle;
+import com.liuyang.myblog.domain.vo.ArticleVO;
 import com.liuyang.myblog.mapper.BlogArticleMapper;
 import com.liuyang.myblog.mapper.BlogArticleTagMapper;
 import com.liuyang.myblog.mapper.BlogCategoryMapper;
@@ -16,6 +18,8 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.transaction.support.TransactionTemplate;
+
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -84,5 +88,18 @@ class ArticleServiceImplTest {
 
         verify(blogArticleTagMapper).delete(any());
         verify(blogCommentMapper).delete(any());
+    }
+
+    @Test
+    @DisplayName("多选标签按交集筛选：去重后调用全匹配查询，无交集时直接返回空页")
+    void testPageArticlesMultiTagIntersectionEmpty() {
+        when(blogArticleTagMapper.selectArticleIdsByAllTags(List.of(1L, 2L), 2)).thenReturn(List.of());
+
+        PageResult<ArticleVO> result = articleService.pageArticles(1L, 10L, null, true, 1L, List.of(1L, 2L, 1L), false);
+
+        assertEquals(0L, result.getTotal());
+        assertTrue(result.getRecords().isEmpty());
+        verify(blogArticleTagMapper).selectArticleIdsByAllTags(List.of(1L, 2L), 2);
+        verify(blogArticleMapper, never()).selectPage(any(), any());
     }
 }

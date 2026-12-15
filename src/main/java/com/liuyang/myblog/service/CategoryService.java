@@ -2,6 +2,7 @@ package com.liuyang.myblog.service;
 
 import com.liuyang.myblog.domain.dto.CategoryDTO;
 import com.liuyang.myblog.domain.po.BlogCategory;
+import com.liuyang.myblog.domain.vo.CategoryTagVO;
 
 import java.util.List;
 
@@ -17,7 +18,12 @@ public interface CategoryService {/**
      */
 
 
-    BlogCategory getCategory(Long id);    /**
+    BlogCategory getCategory(Long id);
+
+    /**
+     * 查询某分类下已发布文章关联的标签及文章数
+     */
+    List<CategoryTagVO> listCategoryTags(Long id);    /**
      * 创建分类
      */
 

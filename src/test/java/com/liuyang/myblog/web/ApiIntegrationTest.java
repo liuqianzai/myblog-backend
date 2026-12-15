@@ -89,4 +89,20 @@ class ApiIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.records[*].email").doesNotExist());
     }
+
+    @Test
+    @DisplayName("公开查询某分类下的关联标签列表与多选标签交集筛选文章")
+    void testCategoryTagsAndMultiTagFilter() throws Exception {
+        mockMvc.perform(get("/categories/1/tags"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$.data").isArray());
+
+        mockMvc.perform(get("/articles")
+                        .param("categoryId", "1")
+                        .param("tagIds", "1,2"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$.data.records").isArray());
+    }
 }

@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.util.ArrayList;
 import java.util.List;
 
 @RestController
@@ -38,8 +39,17 @@ public class AdminArticleController {
                                                            @RequestParam(required = false) String keyword,
                                                            @RequestParam(required = false) Boolean status,
                                                            @RequestParam(required = false) Long categoryId,
-                                                           @RequestParam(required = false) Long tagId) {
-        return ApiResponse.ok(articleService.pageArticles(page, size, keyword, status, categoryId, tagId));
+                                                           @RequestParam(required = false) Long tagId,
+                                                           @RequestParam(required = false) List<Long> tagIds) {
+        List<Long> mergedTagIds = tagIds;
+        if (tagId != null) {
+            mergedTagIds = new ArrayList<>();
+            mergedTagIds.add(tagId);
+            if (tagIds != null) {
+                mergedTagIds.addAll(tagIds);
+            }
+        }
+        return ApiResponse.ok(articleService.pageArticles(page, size, keyword, status, categoryId, mergedTagIds, true));
     }
     /**
      * 获取文章

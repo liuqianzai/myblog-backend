@@ -6,8 +6,10 @@ import com.liuyang.myblog.common.BusinessException;
 import com.liuyang.myblog.domain.dto.CategoryDTO;
 import com.liuyang.myblog.domain.po.BlogArticle;
 import com.liuyang.myblog.domain.po.BlogCategory;
+import com.liuyang.myblog.domain.vo.CategoryTagVO;
 import com.liuyang.myblog.mapper.BlogArticleMapper;
 import com.liuyang.myblog.mapper.BlogCategoryMapper;
+import com.liuyang.myblog.mapper.BlogTagMapper;
 import com.liuyang.myblog.service.CategoryService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -22,10 +24,14 @@ import java.util.List;
 public class CategoryServiceImpl implements CategoryService {
     private final BlogCategoryMapper blogCategoryMapper;
     private final BlogArticleMapper blogArticleMapper;
+    private final BlogTagMapper blogTagMapper;
 
-    public CategoryServiceImpl(BlogCategoryMapper blogCategoryMapper, BlogArticleMapper blogArticleMapper) {
+    public CategoryServiceImpl(BlogCategoryMapper blogCategoryMapper,
+                               BlogArticleMapper blogArticleMapper,
+                               BlogTagMapper blogTagMapper) {
         this.blogCategoryMapper = blogCategoryMapper;
         this.blogArticleMapper = blogArticleMapper;
+        this.blogTagMapper = blogTagMapper;
     }
     /**
      * 列表查询Categories
@@ -48,6 +54,14 @@ public class CategoryServiceImpl implements CategoryService {
             throw BusinessException.notFound("category not found");
         }
         return category;
+    }
+
+    /**
+     * 查询某分类下已发布文章关联的标签及文章数
+     */
+    @Override
+    public List<CategoryTagVO> listCategoryTags(Long id) {
+        return blogTagMapper.selectTagsByCategoryId(id);
     }
     /**
      * 创建分类
