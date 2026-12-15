@@ -45,6 +45,9 @@ class AuthInterceptorTest {
         MockHttpServletResponse ok = new MockHttpServletResponse();
         assertTrue(interceptor.preHandle(get("/articles"), ok, new Object()));
 
+        MockHttpServletResponse pagesOk = new MockHttpServletResponse();
+        assertTrue(interceptor.preHandle(get("/pages"), pagesOk, new Object()));
+
         MockHttpServletResponse reject = new MockHttpServletResponse();
         when(authService.verifyToken(any())).thenReturn(null);
         assertFalse(interceptor.preHandle(get("/admin/dashboard/stats"), reject, new Object()));
@@ -77,6 +80,7 @@ class AuthInterceptorTest {
 
         assertTrue(interceptor.preHandle(request, response, new Object()));
         assertEquals(USER_ID, request.getAttribute(AuthContext.USER_ID_ATTRIBUTE));
+        assertEquals(Boolean.TRUE, request.getAttribute(AuthContext.IS_ADMIN_ATTRIBUTE));
     }
 
     @Test

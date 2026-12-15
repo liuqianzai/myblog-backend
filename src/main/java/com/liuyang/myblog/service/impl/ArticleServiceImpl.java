@@ -20,6 +20,7 @@ import com.liuyang.myblog.mapper.BlogCategoryMapper;
 import com.liuyang.myblog.mapper.BlogTagMapper;
 import com.liuyang.myblog.service.ArticleService;
 import com.liuyang.myblog.util.MarkdownParser;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -32,6 +33,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
+@Slf4j
 @Service
 /**
  * 文章业务逻辑接口实现类
@@ -130,7 +132,7 @@ public class ArticleServiceImpl implements ArticleService {
     public Long createArticle(ArticleDTO articleDTO) {
         validateArticle(articleDTO);
         BlogArticle article = new BlogArticle();
-        copy(articleDTO, article);
+        copy(articleDTO, article, true);
         if (article.getViewCount() == null) {
             article.setViewCount(0);
         }
@@ -150,7 +152,9 @@ public class ArticleServiceImpl implements ArticleService {
         if (article == null) {
             throw BusinessException.notFound("article not found");
         }
-        copy(articleDTO, article);
+        copy(articleDTO, article, false);
+        // 编辑文章不覆盖 view_count，避免把并发阅读产生的原子自增冲掉
+        article.setViewCount(null);
         blogArticleMapper.updateById(article);
         saveArticleTags(id, articleDTO.getTagIds());
     }
@@ -179,7 +183,7 @@ public class ArticleServiceImpl implements ArticleService {
      */
 
 
-    private void copy(ArticleDTO source, BlogArticle target) {
+    private void copy(ArticleDTO source, BlogArticle target, boolean isCreate) {
         if (source.getCategoryId() != null && blogCategoryMapper.selectById(source.getCategoryId()) == null) {
             throw BusinessException.badRequest("category does not exist");
         }
@@ -188,8 +192,16 @@ public class ArticleServiceImpl implements ArticleService {
         target.setContent(source.getContent());
         target.setCover(source.getCover());
         target.setCategoryId(source.getCategoryId());
-        target.setIsTop(Boolean.TRUE.equals(source.getIsTop()));
-        target.setStatus(source.getStatus() == null ? Boolean.TRUE : source.getStatus());
+        if (source.getIsTop() != null) {
+            target.setIsTop(source.getIsTop());
+        } else if (isCreate) {
+            target.setIsTop(Boolean.FALSE);
+        }
+        if (source.getStatus() != null) {
+            target.setStatus(source.getStatus());
+        } else if (isCreate) {
+            target.setStatus(Boolean.TRUE);
+        }
     }    /**
      * 创建文章标签
      */
@@ -410,8 +422,12 @@ public class ArticleServiceImpl implements ArticleService {
 
                 records.add(new ArticleImportItemVO(originalFilename, article.getId(), article.getTitle(), true, null));
                 successCount++;
-            } catch (Exception e) {
+            } catch (BusinessException e) {
                 records.add(new ArticleImportItemVO(originalFilename, null, null, false, "导入失败: " + e.getMessage()));
+                failCount++;
+            } catch (Exception e) {
+                log.error("导入 Markdown 文件失败: {}", originalFilename, e);
+                records.add(new ArticleImportItemVO(originalFilename, null, null, false, "导入失败: 文件解析或入库异常"));
                 failCount++;
             }
         }

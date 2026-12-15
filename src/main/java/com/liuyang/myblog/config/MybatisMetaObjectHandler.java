@@ -18,6 +18,9 @@ public class MybatisMetaObjectHandler implements MetaObjectHandler {
 
     @Override
     public void updateFill(MetaObject metaObject) {
-        strictUpdateFill(metaObject, "updateTime", LocalDateTime.class, LocalDateTime.now());
+        // 业务更新多为 selectById 后再 updateById，原对象 updateTime 非空；
+        // strictUpdateFill 仅在字段为 null 时生效，会导致 update_time 永远停留在旧值，
+        // 故这里显式覆盖为当前时间。
+        setFieldValByName("updateTime", LocalDateTime.now(), metaObject);
     }
 }

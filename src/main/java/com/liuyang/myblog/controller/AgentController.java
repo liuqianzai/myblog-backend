@@ -32,9 +32,12 @@ public class AgentController {
      */
     @PostMapping("/pet/bubble")
     public ApiResponse<AgentPetBubbleVO> reactPetBubble(@RequestBody AgentEventDTO eventDTO, HttpServletRequest request) {
-        Long currentUserId = (Long) request.getAttribute(AuthContext.USER_ID_ATTRIBUTE);
+        // 仅当登录态为管理员时才向小宠物透传用户 ID，防止普通账号触发管理员专属动作提示
+        Long adminUserId = Boolean.TRUE.equals(request.getAttribute(AuthContext.IS_ADMIN_ATTRIBUTE))
+                ? (Long) request.getAttribute(AuthContext.USER_ID_ATTRIBUTE)
+                : null;
         String clientIp = resolveClientIp(request);
-        return ApiResponse.ok(petReactionService.reactToEvent(eventDTO, currentUserId, clientIp));
+        return ApiResponse.ok(petReactionService.reactToEvent(eventDTO, adminUserId, clientIp));
     }
 
     /**

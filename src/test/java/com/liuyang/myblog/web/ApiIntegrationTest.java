@@ -33,7 +33,8 @@ class ApiIntegrationTest {
         mockMvc.perform(get("/articles").param("page", "1").param("size", "3"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200))
-                .andExpect(jsonPath("$.data.records").isArray());
+                .andExpect(jsonPath("$.data.records").isArray())
+                .andExpect(jsonPath("$.data.records[?(@.content != null)]").isEmpty());
     }
 
     @Test

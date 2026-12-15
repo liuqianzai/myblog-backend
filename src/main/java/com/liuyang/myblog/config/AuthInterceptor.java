@@ -51,6 +51,7 @@ public class AuthInterceptor implements HandlerInterceptor {
             }
             request.setAttribute(AuthContext.TOKEN_ATTRIBUTE, token);
             request.setAttribute(AuthContext.USER_ID_ATTRIBUTE, userId);
+            request.setAttribute(AuthContext.IS_ADMIN_ATTRIBUTE, isAdmin(user));
             return true;
         }
 
@@ -144,6 +145,7 @@ public class AuthInterceptor implements HandlerInterceptor {
                 || path.startsWith("/files/")
                 || path.equals("/comments")
                 || path.equals("/friend-links")
+                || path.equals("/pages")
                 || path.startsWith("/pages/")
                 || path.startsWith("/agent/recommend/");
     }

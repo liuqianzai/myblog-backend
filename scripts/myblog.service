@@ -1,0 +1,27 @@
+[Unit]
+Description=MyBlog Backend Service
+After=network.target mysqld.service
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/myblog
+# 若服务器使用 /opt/myblog/application-local.yml，无需 .env；带 "-" 表示 .env 不存在也不报错
+EnvironmentFile=-/opt/myblog/.env
+ExecStart=/usr/bin/java \
+  -Xms128m -Xmx256m \
+  -Xss256k \
+  -XX:+UseSerialGC \
+  -XX:MaxMetaspaceSize=128m \
+  -XX:ReservedCodeCacheSize=64m \
+  -XX:MaxDirectMemorySize=64m \
+  -XX:+ExitOnOutOfMemoryError \
+  -Dspring.profiles.active=prod \
+  -jar /opt/myblog/myblog-0.0.1-SNAPSHOT.jar
+
+Restart=on-failure
+RestartSec=5s
+SuccessExitStatus=143
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target

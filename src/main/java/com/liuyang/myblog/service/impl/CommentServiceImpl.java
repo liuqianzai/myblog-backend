@@ -70,8 +70,10 @@ public class CommentServiceImpl implements CommentService {
                 || !StringUtils.hasText(commentDTO.getContent())) {
             throw BusinessException.badRequest("article id, nickname and content are required");
         }
-        BlogArticle article = blogArticleMapper.selectById(commentDTO.getArticleId());
-        if (article == null || !Boolean.TRUE.equals(article.getStatus())) {
+        Long articleCount = blogArticleMapper.selectCount(new LambdaQueryWrapper<BlogArticle>()
+                .eq(BlogArticle::getId, commentDTO.getArticleId())
+                .eq(BlogArticle::getStatus, Boolean.TRUE));
+        if (articleCount == null || articleCount == 0) {
             throw BusinessException.notFound("article not found");
         }
 

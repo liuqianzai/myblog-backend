@@ -1,15 +1,36 @@
+server:
+  shutdown: graceful
+  tomcat:
+    threads:
+      max: 30
+      min-spare: 5
+    accept-count: 50
+
 spring:
+  lifecycle:
+    timeout-per-shutdown-phase: 20s
   datasource:
     driver-class-name: com.mysql.cj.jdbc.Driver
-    url: jdbc:mysql://localhost:3306/my_blog?serverTimezone=Asia/Shanghai&useUnicode=true&characterEncoding=utf-8
+    url: ${SPRING_DATASOURCE_URL:jdbc:mysql://localhost:3306/my_blog?serverTimezone=Asia/Shanghai&useUnicode=true&characterEncoding=utf-8}
     username: ${MYSQL_USERNAME:myblog}
-    # 口令不入库，由环境变量 MYSQL_PASSWORD 提供
+    # 口令不入库：支持同目录 ./application-local.yml 或环境变量 SPRING_DATASOURCE_PASSWORD 注入
+    # 注意不要在此处写成 ${MYSQL_PASSWORD:} 空默认占位，否则会覆盖 application-local.yml 中的密码
+    hikari:
+      pool-name: MyBlogHikariPool
+      minimum-idle: 2
+      maximum-pool-size: 5
+      connection-timeout: 15000
+      idle-timeout: 300000
+      max-lifetime: 1200000
+      keepalive-time: 300000
+      leak-detection-threshold: 15000
 
 mybatis-plus:
   configuration:
     log-impl: org.apache.ibatis.logging.nologging.NoLoggingImpl  # 生产关闭SQL日志
 
 blog:
+  # JWT 密钥（blog.auth.jwt-secret，至少 32 位）由 ./application-local.yml 或环境变量 BLOG_AUTH_JWT_SECRET 注入
   api:
     # 生产环境绝不把异常原文回传客户端，避免泄露表结构与内部实现
     expose-error-detail: false

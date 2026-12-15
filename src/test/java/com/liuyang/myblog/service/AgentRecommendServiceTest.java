@@ -115,4 +115,30 @@ class AgentRecommendServiceTest {
         assertEquals(5L, results.get(0).getId());
         assertEquals("Redis在高并发场景下的实践", results.get(0).getTitle());
     }
+
+    @Test
+    @DisplayName("测试语义标签大小写不敏感匹配")
+    void testGetArticlesByMetaTagsCaseInsensitive() {
+        BlogTag tag = new BlogTag();
+        tag.setId(12L);
+        tag.setName("Redis实战");
+
+        when(blogTagMapper.selectList(isNull())).thenReturn(List.of(tag));
+
+        BlogArticleTag rel = new BlogArticleTag();
+        rel.setArticleId(8L);
+        rel.setTagId(12L);
+        when(blogArticleTagMapper.selectList(any())).thenReturn(List.of(rel));
+
+        BlogArticle target = new BlogArticle();
+        target.setId(8L);
+        target.setTitle("Redis 缓存淘汰策略");
+        target.setStatus(true);
+        target.setViewCount(120);
+        when(blogArticleMapper.selectList(any())).thenReturn(List.of(target));
+
+        List<ArticleSimpleVO> results = agentRecommendService.getArticlesByMetaTags(List.of("redis"), null, 5);
+        assertEquals(1, results.size());
+        assertEquals(8L, results.get(0).getId());
+    }
 }

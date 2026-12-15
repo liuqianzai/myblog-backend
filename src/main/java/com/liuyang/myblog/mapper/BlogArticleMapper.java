@@ -13,7 +13,7 @@ public interface BlogArticleMapper extends BaseMapper<BlogArticle> {
     @Select("""
             SELECT DATE_FORMAT(create_time, '%Y-%m') AS month, COUNT(*) AS count
             FROM blog_article
-            WHERE status = 1
+            WHERE status = 1 AND deleted = 0
             GROUP BY DATE_FORMAT(create_time, '%Y-%m')
             ORDER BY month DESC
             """)

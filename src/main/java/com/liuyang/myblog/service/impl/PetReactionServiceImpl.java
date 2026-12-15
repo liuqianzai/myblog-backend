@@ -11,7 +11,6 @@ import org.springframework.util.CollectionUtils;
 import org.springframework.util.StringUtils;
 
 import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 智能体小宠物行为感知与气泡反应服务实现类
@@ -25,14 +24,22 @@ import java.util.concurrent.ConcurrentHashMap;
 public class PetReactionServiceImpl implements PetReactionService {
     private final AgentRecommendService agentRecommendService;
 
-    // 会话级被动气泡冷却记录 (key: visitorSessionId 或 clientIp, value: 上次弹出毫秒时间戳)
-    private final Map<String, Long> passiveCooldownMap = new ConcurrentHashMap<>();
-
-    // 短时会话上下文暂存 (key: contextToken, value: 上下文数据)，供点击展开多轮对话时继承
-    private final Map<String, ContextSnapshot> contextStore = new ConcurrentHashMap<>();
-
     // 被动浏览事件默认冷却时间：180 秒 (3分钟)
     private static final long PASSIVE_COOLDOWN_MS = 180 * 1000L;
+
+    // 冷却记录有界上限，防止恶意伪造会话 ID 或长期运行导致堆内存无限增长
+    private static final int MAX_COOLDOWN_ENTRIES = 2000;
+
+    // 限制单个 sessionKey 最大长度，避免超大字符串进入缓存
+    private static final int MAX_SESSION_KEY_LENGTH = 128;
+
+    // 会话级被动气泡冷却记录 (LRU 有界表，key: visitorSessionId 或 clientIp, value: 上次弹出毫秒时间戳)
+    private final Map<String, Long> passiveCooldownMap = new LinkedHashMap<>(256, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, Long> eldest) {
+            return size() > MAX_COOLDOWN_ENTRIES;
+        }
+    };
 
     public PetReactionServiceImpl(AgentRecommendService agentRecommendService) {
         this.agentRecommendService = agentRecommendService;
@@ -45,18 +52,18 @@ public class PetReactionServiceImpl implements PetReactionService {
         }
 
         String eventType = eventDTO.getEventType().trim().toUpperCase();
-        String sessionKey = StringUtils.hasText(eventDTO.getVisitorSessionId()) ?
+        String rawSessionKey = StringUtils.hasText(eventDTO.getVisitorSessionId()) ?
                 eventDTO.getVisitorSessionId().trim() : (clientIp != null ? clientIp : "ANONYMOUS");
+        String sessionKey = rawSessionKey.length() > MAX_SESSION_KEY_LENGTH
+                ? rawSessionKey.substring(0, MAX_SESSION_KEY_LENGTH)
+                : rawSessionKey;
 
-        // 1. 被动事件频控防扰检查 (如进入页面 PAGE_ENTER)
-        if ("PAGE_ENTER".equals(eventType)) {
-            Long lastTime = passiveCooldownMap.get(sessionKey);
-            long now = System.currentTimeMillis();
-            if (lastTime != null && (now - lastTime) < PASSIVE_COOLDOWN_MS) {
+        // 1. 被动事件频控防扰检查 (如进入页面 PAGE_ENTER 及未知默认事件)
+        if ("PAGE_ENTER".equals(eventType) || isDefaultExploreEvent(eventType)) {
+            if (!tryAcquirePassiveCooldown(sessionKey)) {
                 // 处于静默防扰期，不主动弹出气泡
                 return null;
             }
-            passiveCooldownMap.put(sessionKey, now);
         }
 
         // 2. 根据事件类型执行对应反应策略
@@ -120,9 +127,8 @@ public class PetReactionServiceImpl implements PetReactionService {
             bubbleText = "卦象深远，顺时而动。随时点击我开启对话探讨顺应之道。";
         }
 
-        // 生成多轮对话继承 Token
+        // 生成无状态对话标识 Token（避免在堆内堆积只写不读的上下文快照引发 OOM）
         String contextToken = UUID.randomUUID().toString().replace("-", "");
-        contextStore.put(contextToken, new ContextSnapshot(eventDTO, matchedArticle, System.currentTimeMillis()));
 
         // 组装纯文本无符号操作按钮
         List<AgentSuggestActionVO> actions = new ArrayList<>();
@@ -166,7 +172,6 @@ public class PetReactionServiceImpl implements PetReactionService {
         ArticleSimpleVO nextArticle = relatedList.get(0);
 
         String contextToken = UUID.randomUUID().toString().replace("-", "");
-        contextStore.put(contextToken, new ContextSnapshot(eventDTO, nextArticle, System.currentTimeMillis()));
 
         List<AgentSuggestActionVO> actions = new ArrayList<>();
         Map<String, Object> navParams = new HashMap<>();
@@ -257,18 +262,29 @@ public class PetReactionServiceImpl implements PetReactionService {
         return handlePageEnterAction(eventDTO, sessionKey);
     }
 
-    /**
-     * 内部短时上下文快照对象
-     */
-    private static class ContextSnapshot {
-        final AgentEventDTO eventDTO;
-        final ArticleSimpleVO matchedArticle;
-        final long createTimestamp;
+    private boolean isDefaultExploreEvent(String eventType) {
+        return !"ACTION_CUSTOM".equals(eventType)
+                && !"ARTICLE_READ".equals(eventType)
+                && !"ADMIN_POST_SAVED".equals(eventType)
+                && !"PAGE_ENTER".equals(eventType);
+    }
 
-        ContextSnapshot(AgentEventDTO eventDTO, ArticleSimpleVO matchedArticle, long createTimestamp) {
-            this.eventDTO = eventDTO;
-            this.matchedArticle = matchedArticle;
-            this.createTimestamp = createTimestamp;
+    /**
+     * 原子化检查并更新被动事件冷却窗口，同时顺带清理已过期条目，保证内存严格有界
+     */
+    private boolean tryAcquirePassiveCooldown(String sessionKey) {
+        long now = System.currentTimeMillis();
+        synchronized (passiveCooldownMap) {
+            Long lastTime = passiveCooldownMap.get(sessionKey);
+            if (lastTime != null && (now - lastTime) < PASSIVE_COOLDOWN_MS) {
+                return false;
+            }
+            // 容量接近上限时顺手清理过期项，避免有效活跃会话被提前挤出
+            if (passiveCooldownMap.size() >= MAX_COOLDOWN_ENTRIES) {
+                passiveCooldownMap.entrySet().removeIf(entry -> (now - entry.getValue()) >= PASSIVE_COOLDOWN_MS);
+            }
+            passiveCooldownMap.put(sessionKey, now);
+            return true;
         }
     }
 }

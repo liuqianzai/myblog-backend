@@ -123,4 +123,32 @@ class PetReactionServiceTest {
         assertTrue(adminBubble.getSuggestActions().stream().anyMatch(a -> "设为置顶".equals(a.getLabel())));
         assertTrue(adminBubble.getSuggestActions().stream().anyMatch(a -> "查看前台".equals(a.getLabel())));
     }
+
+    @Test
+    @DisplayName("测试未知事件类型同样受冷却频控约束，且大量随机 session 不会导致缓存无限膨胀")
+    void testUnknownEventCooldownAndBoundedCache() {
+        ArticleSimpleVO mockArticle = new ArticleSimpleVO();
+        mockArticle.setId(2L);
+        mockArticle.setTitle("JVM 内存排查实战");
+        when(agentRecommendService.getExploreArticles(eq(1)))
+                .thenReturn(List.of(mockArticle));
+
+        AgentEventDTO unknownEvent = new AgentEventDTO();
+        unknownEvent.setEventType("UNKNOWN_TYPE");
+        unknownEvent.setVisitorSessionId("session_unknown_1");
+
+        assertNotNull(petReactionService.reactToEvent(unknownEvent, null, "127.0.0.1"));
+        assertNull(petReactionService.reactToEvent(unknownEvent, null, "127.0.0.1"));
+
+        // 模拟超过上限（2000）的随机访客会话，验证正常执行不异常且老会话可被 LRU 淘汰
+        for (int i = 0; i < 2100; i++) {
+            AgentEventDTO enter = new AgentEventDTO();
+            enter.setEventType("PAGE_ENTER");
+            enter.setVisitorSessionId("flood_session_" + i);
+            assertNotNull(petReactionService.reactToEvent(enter, null, "127.0.0.1"));
+        }
+
+        // 最早的 session_unknown_1 已被 LRU 淘汰，再次访问应可正常弹出
+        assertNotNull(petReactionService.reactToEvent(unknownEvent, null, "127.0.0.1"));
+    }
 }

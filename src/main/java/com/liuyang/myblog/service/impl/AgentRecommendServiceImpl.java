@@ -1,6 +1,7 @@
 package com.liuyang.myblog.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.liuyang.myblog.domain.po.BlogArticle;
 import com.liuyang.myblog.domain.po.BlogArticleTag;
 import com.liuyang.myblog.domain.po.BlogCategory;
@@ -27,6 +28,18 @@ import java.util.stream.Collectors;
  */
 @Service
 public class AgentRecommendServiceImpl implements AgentRecommendService {
+    /**
+     * 推荐列表仅需元数据字段，严格排除 longtext 类型的 content 正文，
+     * 避免高频推荐接口将大体积正文拉入 JVM 堆内存触发频繁 GC。
+     */
+    private static final String[] ARTICLE_SIMPLE_COLUMNS = {
+            "id", "title", "summary", "cover", "category_id",
+            "view_count", "is_top", "status", "create_time"
+    };
+
+    private static final int MAX_META_TAGS = 10;
+    private static final int MAX_CANDIDATE_IDS = 60;
+
     private final BlogArticleMapper blogArticleMapper;
     private final BlogArticleTagMapper blogArticleTagMapper;
     private final BlogTagMapper blogTagMapper;
@@ -49,7 +62,12 @@ public class AgentRecommendServiceImpl implements AgentRecommendService {
         }
         int maxLimit = limit == null || limit <= 0 ? 5 : Math.min(limit, 20);
 
-        BlogArticle currentArticle = blogArticleMapper.selectById(articleId);
+        BlogArticle currentArticle = blogArticleMapper.selectOne(
+                new QueryWrapper<BlogArticle>()
+                        .select("id", "status", "category_id")
+                        .lambda()
+                        .eq(BlogArticle::getId, articleId)
+                        .last("LIMIT 1"));
         if (currentArticle == null || Boolean.FALSE.equals(currentArticle.getStatus())) {
             return Collections.emptyList();
         }
@@ -61,48 +79,61 @@ public class AgentRecommendServiceImpl implements AgentRecommendService {
                 .map(BlogArticleTag::getTagId)
                 .toList();
 
-        // 2. 查询拥有相同标签的候选文章 ID
-        Set<Long> candidateIds = new HashSet<>();
+        // 2. 查询拥有相同标签的候选文章 ID（限制候选上限防止 IN 列表膨胀）
+        Set<Long> candidateIds = new LinkedHashSet<>();
         if (!CollectionUtils.isEmpty(currentTagIds)) {
             List<BlogArticleTag> tagRelations = blogArticleTagMapper.selectList(new LambdaQueryWrapper<BlogArticleTag>()
                     .in(BlogArticleTag::getTagId, currentTagIds)
-                    .ne(BlogArticleTag::getArticleId, articleId));
+                    .ne(BlogArticleTag::getArticleId, articleId)
+                    .last("LIMIT " + MAX_CANDIDATE_IDS));
             for (BlogArticleTag relation : tagRelations) {
                 candidateIds.add(relation.getArticleId());
             }
         }
 
-        // 3. 同时查询同一分类下的文章候选
-        if (currentArticle.getCategoryId() != null) {
-            List<BlogArticle> sameCategoryArticles = blogArticleMapper.selectList(new LambdaQueryWrapper<BlogArticle>()
-                    .eq(BlogArticle::getCategoryId, currentArticle.getCategoryId())
-                    .eq(BlogArticle::getStatus, true)
-                    .ne(BlogArticle::getId, articleId)
-                    .last("LIMIT 30"));
+        // 3. 同时查询同一分类下的文章 ID（只查 id，不拉正文）
+        if (currentArticle.getCategoryId() != null && candidateIds.size() < MAX_CANDIDATE_IDS) {
+            List<BlogArticle> sameCategoryArticles = blogArticleMapper.selectList(
+                    new QueryWrapper<BlogArticle>()
+                            .select("id")
+                            .lambda()
+                            .eq(BlogArticle::getCategoryId, currentArticle.getCategoryId())
+                            .eq(BlogArticle::getStatus, true)
+                            .ne(BlogArticle::getId, articleId)
+                            .orderByDesc(BlogArticle::getCreateTime)
+                            .last("LIMIT 30"));
             for (BlogArticle article : sameCategoryArticles) {
                 candidateIds.add(article.getId());
+                if (candidateIds.size() >= MAX_CANDIDATE_IDS) {
+                    break;
+                }
             }
         }
 
-        // 4. 若无强关联文章，退化为精选探索推荐
+        // 4. 若无强关联文章，退化为精选探索推荐（排除当前文章）
         if (candidateIds.isEmpty()) {
-            return getExploreArticles(maxLimit);
+            return getExploreArticles(maxLimit, articleId);
         }
 
-        // 5. 单表直查所有已发布的候选文章并进行内存打分
-        List<BlogArticle> candidates = blogArticleMapper.selectList(new LambdaQueryWrapper<BlogArticle>()
-                .in(BlogArticle::getId, candidateIds)
-                .eq(BlogArticle::getStatus, true));
+        // 5. 单表直查所有已发布的候选文章元数据（不含 content 正文）并进行内存打分
+        List<BlogArticle> candidates = blogArticleMapper.selectList(
+                new QueryWrapper<BlogArticle>()
+                        .select(ARTICLE_SIMPLE_COLUMNS)
+                        .lambda()
+                        .in(BlogArticle::getId, candidateIds)
+                        .eq(BlogArticle::getStatus, true));
 
-        // 建立文章到其标签列表的映射
+        if (candidates.isEmpty()) {
+            return getExploreArticles(maxLimit, articleId);
+        }
+
+        // 建立文章到其标签列表的映射（后续直接复用给 assembleSimpleVOList，避免重复查库）
         Map<Long, List<Long>> articleToTagsMap = new HashMap<>();
-        if (!candidates.isEmpty()) {
-            List<Long> ids = candidates.stream().map(BlogArticle::getId).toList();
-            List<BlogArticleTag> allRelations = blogArticleTagMapper.selectList(new LambdaQueryWrapper<BlogArticleTag>()
-                    .in(BlogArticleTag::getArticleId, ids));
-            for (BlogArticleTag rel : allRelations) {
-                articleToTagsMap.computeIfAbsent(rel.getArticleId(), k -> new ArrayList<>()).add(rel.getTagId());
-            }
+        List<Long> ids = candidates.stream().map(BlogArticle::getId).toList();
+        List<BlogArticleTag> allRelations = blogArticleTagMapper.selectList(new LambdaQueryWrapper<BlogArticleTag>()
+                .in(BlogArticleTag::getArticleId, ids));
+        for (BlogArticleTag rel : allRelations) {
+            articleToTagsMap.computeIfAbsent(rel.getArticleId(), k -> new ArrayList<>()).add(rel.getTagId());
         }
 
         LocalDateTime now = LocalDateTime.now();
@@ -156,19 +187,30 @@ public class AgentRecommendServiceImpl implements AgentRecommendService {
         Map<Long, String> reasonMap = scoredList.stream()
                 .collect(Collectors.toMap(sa -> sa.article.getId(), sa -> sa.reason, (k1, k2) -> k1));
 
-        return assembleSimpleVOList(topArticles, reasonMap);
+        return assembleSimpleVOList(topArticles, reasonMap, articleToTagsMap);
     }
 
     @Override
     public List<ArticleSimpleVO> getExploreArticles(Integer limit) {
+        return getExploreArticles(limit, null);
+    }
+
+    private List<ArticleSimpleVO> getExploreArticles(Integer limit, Long excludeArticleId) {
         int maxLimit = limit == null || limit <= 0 ? 5 : Math.min(limit, 20);
 
-        // 获取近期或高热度的已发布文章候选
-        List<BlogArticle> candidates = blogArticleMapper.selectList(new LambdaQueryWrapper<BlogArticle>()
-                .eq(BlogArticle::getStatus, true)
-                .orderByDesc(BlogArticle::getIsTop)
+        // 获取近期或高热度的已发布文章候选（排除 content 正文）
+        LambdaQueryWrapper<BlogArticle> query = new QueryWrapper<BlogArticle>()
+                .select(ARTICLE_SIMPLE_COLUMNS)
+                .lambda()
+                .eq(BlogArticle::getStatus, true);
+        if (excludeArticleId != null) {
+            query.ne(BlogArticle::getId, excludeArticleId);
+        }
+        query.orderByDesc(BlogArticle::getIsTop)
                 .orderByDesc(BlogArticle::getCreateTime)
-                .last("LIMIT 40"));
+                .last("LIMIT 40");
+
+        List<BlogArticle> candidates = blogArticleMapper.selectList(query);
 
         if (candidates.isEmpty()) {
             return Collections.emptyList();
@@ -202,7 +244,7 @@ public class AgentRecommendServiceImpl implements AgentRecommendService {
         Map<Long, String> reasonMap = scoredList.stream()
                 .collect(Collectors.toMap(sa -> sa.article.getId(), sa -> sa.reason, (k1, k2) -> k1));
 
-        return assembleSimpleVOList(topArticles, reasonMap);
+        return assembleSimpleVOList(topArticles, reasonMap, null);
     }
 
     @Override
@@ -210,37 +252,42 @@ public class AgentRecommendServiceImpl implements AgentRecommendService {
         int maxLimit = limit == null || limit <= 0 ? 5 : Math.min(limit, 20);
 
         if (CollectionUtils.isEmpty(metaTags)) {
-            return getExploreArticles(maxLimit);
+            return getExploreArticles(maxLimit, excludeArticleId);
         }
 
-        // 1. 在标签表中寻找语义匹配的标签 ID
+        // 1. 清洗并限制语义标签数量，防止构造超大 OR LIKE 查询
         List<String> cleanTags = metaTags.stream()
                 .filter(StringUtils::hasText)
                 .map(String::trim)
+                .distinct()
+                .limit(MAX_META_TAGS)
                 .toList();
 
         if (cleanTags.isEmpty()) {
-            return getExploreArticles(maxLimit);
+            return getExploreArticles(maxLimit, excludeArticleId);
         }
 
-        // 优先根据标签名精准或模糊命中
+        // 优先根据标签名忽略大小写精准或模糊命中
         List<BlogTag> allTags = blogTagMapper.selectList(null);
         Set<Long> matchedTagIds = new HashSet<>();
         for (BlogTag tag : allTags) {
             String tagName = tag.getName();
             if (tagName == null) continue;
+            String tagLower = tagName.toLowerCase(Locale.ROOT);
             for (String meta : cleanTags) {
-                if (tagName.equalsIgnoreCase(meta) || tagName.contains(meta) || meta.contains(tagName)) {
+                String metaLower = meta.toLowerCase(Locale.ROOT);
+                if (tagLower.equals(metaLower) || tagLower.contains(metaLower) || metaLower.contains(tagLower)) {
                     matchedTagIds.add(tag.getId());
                     break;
                 }
             }
         }
 
-        Set<Long> candidateIds = new HashSet<>();
+        Set<Long> candidateIds = new LinkedHashSet<>();
         if (!matchedTagIds.isEmpty()) {
             List<BlogArticleTag> relations = blogArticleTagMapper.selectList(new LambdaQueryWrapper<BlogArticleTag>()
-                    .in(BlogArticleTag::getTagId, matchedTagIds));
+                    .in(BlogArticleTag::getTagId, matchedTagIds)
+                    .last("LIMIT " + MAX_CANDIDATE_IDS));
             for (BlogArticleTag rel : relations) {
                 if (excludeArticleId == null || !rel.getArticleId().equals(excludeArticleId)) {
                     candidateIds.add(rel.getArticleId());
@@ -248,9 +295,11 @@ public class AgentRecommendServiceImpl implements AgentRecommendService {
             }
         }
 
-        // 2. 如果标签命中不足，利用关键词模糊搜索标题与摘要进行补齐
+        // 2. 如果标签命中不足，利用关键词模糊搜索标题与摘要进行补齐（只查 id，不拉正文）
         if (candidateIds.size() < maxLimit) {
-            LambdaQueryWrapper<BlogArticle> keywordWrapper = new LambdaQueryWrapper<BlogArticle>()
+            LambdaQueryWrapper<BlogArticle> keywordWrapper = new QueryWrapper<BlogArticle>()
+                    .select("id")
+                    .lambda()
                     .eq(BlogArticle::getStatus, true);
             if (excludeArticleId != null) {
                 keywordWrapper.ne(BlogArticle::getId, excludeArticleId);
@@ -272,28 +321,41 @@ public class AgentRecommendServiceImpl implements AgentRecommendService {
             }
         }
 
-        // 若仍未命中任何文章，退化为全局精选
+        // 若仍未命中任何文章，退化为全局精选（排除当前文章）
         if (candidateIds.isEmpty()) {
-            return getExploreArticles(maxLimit);
+            return getExploreArticles(maxLimit, excludeArticleId);
         }
 
-        List<BlogArticle> candidates = blogArticleMapper.selectList(new LambdaQueryWrapper<BlogArticle>()
-                .in(BlogArticle::getId, candidateIds)
-                .eq(BlogArticle::getStatus, true)
-                .last("LIMIT 30"));
+        List<BlogArticle> candidates = blogArticleMapper.selectList(
+                new QueryWrapper<BlogArticle>()
+                        .select(ARTICLE_SIMPLE_COLUMNS)
+                        .lambda()
+                        .in(BlogArticle::getId, candidateIds)
+                        .eq(BlogArticle::getStatus, true)
+                        .orderByDesc(BlogArticle::getIsTop)
+                        .orderByDesc(BlogArticle::getViewCount)
+                        .orderByDesc(BlogArticle::getCreateTime)
+                        .last("LIMIT " + maxLimit));
+
+        if (candidates.isEmpty()) {
+            return getExploreArticles(maxLimit, excludeArticleId);
+        }
 
         Map<Long, String> reasonMap = new HashMap<>();
+        String reason = "匹配心境标签: " + String.join("、", cleanTags);
         for (BlogArticle a : candidates) {
-            reasonMap.put(a.getId(), "匹配心境标签: " + String.join("、", cleanTags));
+            reasonMap.put(a.getId(), reason);
         }
 
-        return assembleSimpleVOList(candidates.stream().limit(maxLimit).toList(), reasonMap);
+        return assembleSimpleVOList(candidates, reasonMap, null);
     }
 
     /**
      * 批量组装 ArticleSimpleVO，避免循环单条查询分类与标签
      */
-    private List<ArticleSimpleVO> assembleSimpleVOList(List<BlogArticle> articles, Map<Long, String> reasonMap) {
+    private List<ArticleSimpleVO> assembleSimpleVOList(List<BlogArticle> articles,
+                                                       Map<Long, String> reasonMap,
+                                                       Map<Long, List<Long>> preloadedArticleToTagIds) {
         if (CollectionUtils.isEmpty(articles)) {
             return Collections.emptyList();
         }
@@ -311,16 +373,26 @@ public class AgentRecommendServiceImpl implements AgentRecommendService {
             }
         }
 
-        // 2. 批量查询标签信息
-        List<Long> articleIds = articles.stream().map(BlogArticle::getId).toList();
-        List<BlogArticleTag> relations = blogArticleTagMapper.selectList(new LambdaQueryWrapper<BlogArticleTag>()
-                .in(BlogArticleTag::getArticleId, articleIds));
-
-        Map<Long, List<Long>> articleToTagIds = new HashMap<>();
+        // 2. 批量查询标签信息（若调用方已预加载文章-标签映射则直接复用）
+        Map<Long, List<Long>> articleToTagIds;
         Set<Long> allTagIds = new HashSet<>();
-        for (BlogArticleTag rel : relations) {
-            articleToTagIds.computeIfAbsent(rel.getArticleId(), k -> new ArrayList<>()).add(rel.getTagId());
-            allTagIds.add(rel.getTagId());
+        if (preloadedArticleToTagIds != null) {
+            articleToTagIds = preloadedArticleToTagIds;
+            for (BlogArticle article : articles) {
+                List<Long> tagIds = articleToTagIds.get(article.getId());
+                if (tagIds != null) {
+                    allTagIds.addAll(tagIds);
+                }
+            }
+        } else {
+            List<Long> articleIds = articles.stream().map(BlogArticle::getId).toList();
+            List<BlogArticleTag> relations = blogArticleTagMapper.selectList(new LambdaQueryWrapper<BlogArticleTag>()
+                    .in(BlogArticleTag::getArticleId, articleIds));
+            articleToTagIds = new HashMap<>();
+            for (BlogArticleTag rel : relations) {
+                articleToTagIds.computeIfAbsent(rel.getArticleId(), k -> new ArrayList<>()).add(rel.getTagId());
+                allTagIds.add(rel.getTagId());
+            }
         }
 
         Map<Long, String> tagNameMap = new HashMap<>();
